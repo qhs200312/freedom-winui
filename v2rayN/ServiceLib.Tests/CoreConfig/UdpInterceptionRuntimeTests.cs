@@ -122,12 +122,14 @@ public class UdpInterceptionRuntimeTests
         private readonly Task _accept;
         private readonly Task _echo;
         private bool _stopped;
+        private readonly Func<byte[], byte[]>? _udpReply;
         public ConcurrentQueue<(string Host, ushort Port)> Observed { get; } = new();
         public ConcurrentQueue<(string Host, ushort Port)> ObservedTcp { get; } = new();
         public int Port => ((IPEndPoint)_tcp.LocalEndpoint).Port;
 
-        public EchoSocksProxy()
+        public EchoSocksProxy(Func<byte[], byte[]>? udpReply = null)
         {
+            _udpReply = udpReply;
             _tcp.Start();
             _accept = AcceptAsync();
             _echo = EchoAsync();
@@ -217,7 +219,7 @@ public class UdpInterceptionRuntimeTests
                         : new IPAddress(packet.Buffer.AsSpan(offset, length)).ToString();
                     var port = BinaryPrimitives.ReadUInt16BigEndian(packet.Buffer.AsSpan(offset + length));
                     Observed.Enqueue((address, port));
-                    await _udp.SendAsync(packet.Buffer, packet.RemoteEndPoint, _stop.Token);
+                    await _udp.SendAsync(_udpReply?.Invoke(packet.Buffer) ?? packet.Buffer, packet.RemoteEndPoint, _stop.Token);
                 }
             }
             catch (OperationCanceledException) { }

@@ -5,7 +5,9 @@ public class ProcessService : IDisposable
     private readonly Process _process;
     private readonly Func<bool, string, Task>? _updateFunc;
     private readonly bool _optimizeForThroughput;
+    private readonly Action<string>? _logWriter;
     private bool _isDisposed;
+    internal string? TemporaryConfigPath { get; set; }
 
     public int Id => _process.Id;
     public IntPtr Handle => _process.Handle;
@@ -38,10 +40,12 @@ public class ProcessService : IDisposable
         bool redirectInput,
         Dictionary<string, string>? environmentVars,
         Func<bool, string, Task>? updateFunc,
-        bool optimizeForThroughput = false)
+        bool optimizeForThroughput = false,
+        Action<string>? logWriter = null)
     {
         _updateFunc = updateFunc;
         _optimizeForThroughput = optimizeForThroughput;
+        _logWriter = logWriter;
 
         _process = new Process
         {
@@ -169,6 +173,8 @@ public class ProcessService : IDisposable
         {
             if (e.Data.IsNotEmpty())
             {
+                try { _logWriter?.Invoke(e.Data); }
+                catch (Exception ex) { Logging.SaveLog("Core log file", ex); }
                 _ = _updateFunc?.Invoke(false, e.Data + Environment.NewLine);
             }
         }
@@ -176,17 +182,8 @@ public class ProcessService : IDisposable
         _process.OutputDataReceived += dataHandler;
         _process.ErrorDataReceived += dataHandler;
 
-        _process.Exited += (s, e) =>
-        {
-            try
-            {
-                _process.OutputDataReceived -= dataHandler;
-                _process.ErrorDataReceived -= dataHandler;
-            }
-            catch
-            {
-            }
-        };
+        // Exited can fire before redirected streams have drained. Keep their
+        // handlers until the Process is disposed so startup failures are visible.
     }
 
     public void Dispose()
@@ -198,23 +195,18 @@ public class ProcessService : IDisposable
 
         try
         {
-            if (!_process.HasExited)
+            try
             {
-                try
+                if (!_process.HasExited)
                 {
-                    _process.CancelOutputRead();
-                }
-                catch { }
-                try
-                {
-                    _process.CancelErrorRead();
-                }
-                catch { }
+                    try { _process.CancelOutputRead(); } catch { }
+                    try { _process.CancelErrorRead(); } catch { }
 
-                _process.Kill();
+                    _process.Kill(true);
+                }
             }
-
-            _process.Dispose();
+            catch (InvalidOperationException) { } // Start failed before a process was associated.
+            finally { _process.Dispose(); }
         }
         catch (Exception ex)
         {
@@ -222,6 +214,11 @@ public class ProcessService : IDisposable
         }
 
         _isDisposed = true;
+        if (TemporaryConfigPath is { } path)
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logging.SaveLog("Temporary core config", ex); }
+        }
         GC.SuppressFinalize(this);
     }
 }

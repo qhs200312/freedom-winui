@@ -11,6 +11,12 @@ public partial class CoreConfigV2rayService
             var privacyOutbound = GenRoutingUserRuleOutbound(RoutingNodeSelection.DefaultProxyReference(context));
             if (UdpInterceptionConfig.ShouldCreateInbound(context))
             {
+                foreach (var website in WebsiteRoutingPolicy.InterceptedPinnedRules(context))
+                {
+                    var scoped = JsonUtils.Deserialize<RulesItem4Ray>(JsonUtils.Serialize(website))!;
+                    scoped.inboundTag = [UdpInterceptionConfig.InboundTag];
+                    GenRoutingUserRule(scoped);
+                }
                 // Intercepted applications must not inherit ordinary direct rules.
                 _coreConfig.routing.rules.Add(new()
                 {

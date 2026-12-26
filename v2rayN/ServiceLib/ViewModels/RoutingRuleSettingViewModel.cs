@@ -4,12 +4,26 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
 {
     private List<RulesItem> _rules;
     private Dictionary<string, string> _nodeNames = [];
+    private Dictionary<string, string> _nodeGroups = [];
     public bool IndependentRules { get; }
+
+    [Reactive] public bool IsImporting { get; private set; }
+    [Reactive] public string ImportStatus { get; private set; } = string.Empty;
 
     public async Task LoadNodeNamesAsync()
     {
-        _nodeNames = (await RoutingNodeSelection.LoadChoicesAsync())
+        var nodes = await AppManager.Instance.ProfileItems(string.Empty) ?? [];
+        var subscriptions = (await AppManager.Instance.SubItems() ?? [])
+            .ToDictionary(sub => sub.Id, sub => sub.Remarks);
+        _nodeNames = RoutingNodeSelection.BuildChoices(nodes, subscriptions)
             .ToDictionary(choice => choice.Tag, choice => choice.DisplayName);
+        _nodeGroups = [];
+        foreach (var node in nodes.Where(node => !node.IndexId.IsNullOrEmpty()))
+        {
+            var source = node.Subid.IsNullOrEmpty() ? "本地节点"
+                : subscriptions.GetValueOrDefault(node.Subid) ?? "订阅节点";
+            _nodeGroups[RoutingNodeSelection.Reference(node.IndexId)] = source;
+        }
         RefreshRulesItems();
     }
 
@@ -62,18 +76,19 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
         WebsiteAddCmd = ReactiveCommand.CreateFromTask(() => AddTargetRuleAsync("网站分流", EViewAction.RoutingWebsiteRuleWindow));
         ApplicationAddCmd = ReactiveCommand.CreateFromTask(() => AddTargetRuleAsync("应用分流"));
         DefaultNodeCmd = ReactiveCommand.CreateFromTask(EditDefaultNodeAsync);
+        var canImport = this.WhenAnyValue(model => model.IsImporting).Select(importing => !importing);
         ImportRulesFromFileCmd = ReactiveCommand.CreateFromTask(async () =>
         {
-            await _updateView?.Invoke(EViewAction.ImportRulesFromFile, null);
-        });
+            await _updateView?.Invoke(EViewAction.ImportRulesFromFile, this);
+        }, canImport);
         ImportRulesFromClipboardCmd = ReactiveCommand.CreateFromTask(async () =>
         {
             await ImportRulesFromClipboardAsync(null);
-        });
+        }, canImport);
         ImportRulesFromUrlCmd = ReactiveCommand.CreateFromTask(async () =>
         {
             await ImportRulesFromUrl();
-        });
+        }, canImport);
 
         RuleRemoveCmd = ReactiveCommand.CreateFromTask(async () =>
         {
@@ -131,13 +146,19 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
                 RuleTypeName = item.RuleType?.ToString(),
                 OutboundTag = item.OutboundTag,
                 OutboundDisplayName = item.OutboundTag is { } tag ? _nodeNames.GetValueOrDefault(tag, tag) : null,
+                GroupName = item.OutboundTag switch
+                {
+                    null or "" => "未指定出口",
+                    "proxy" => "当前节点",
+                    "direct" => "直连",
+                    "block" => "阻断",
+                    _ => _nodeGroups.GetValueOrDefault(item.OutboundTag, "其他")
+                },
                 Port = item.Port,
                 Network = item.Network,
                 Protocols = Utils.List2String(item.Protocol),
                 InboundTags = Utils.List2String(item.InboundTag),
-                Domains = Utils.List2String((item.Domain ?? [])
-                    .Select(domain => RoutingRuleDetailsViewModel.IsSimpleWebsiteRule(item) ? domain[7..] : domain)
-                    .Concat(item.Ip ?? []).Concat(item.Process ?? []).ToList()),
+                Domains = DescribeTargets(item),
                 Enabled = item.Enabled,
                 Remarks = item.Remarks,
             };
@@ -145,6 +166,17 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
         }
         RulesItems.AddRange(models);
         SelectedSource = models.FirstOrDefault(model => model.Id == selectedId);
+    }
+
+    private static string DescribeTargets(RulesItem item)
+    {
+        var simple = RoutingRuleDetailsViewModel.IsSimpleWebsiteRule(item);
+        var count = (item.Domain?.Count ?? 0) + (item.Ip?.Count ?? 0) + (item.Process?.Count ?? 0);
+        var preview = string.Join(", ", (item.Domain ?? [])
+            .Select(domain => simple ? domain[7..] : domain)
+            .Concat(item.Ip ?? []).Concat(item.Process ?? []).Take(3)
+            .Select(value => value.Length <= 100 ? value : value[..100] + "..."));
+        return count > 3 ? $"{preview} ...（共 {count} 项）" : preview;
     }
 
     public async Task RuleEditAsync(bool blNew)
@@ -276,9 +308,9 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
         }
     }
 
-    private async Task SaveIndependentRulesAsync()
+    private async Task<bool> SaveIndependentRulesAsync()
     {
-        if (!IndependentRules) return;
+        if (!IndependentRules) return true;
         var previous = _config.RoutingBasicItem.CustomRules;
         _config.RoutingBasicItem.CustomRules = JsonUtils.DeepCopy(_rules);
         if (await ConfigHandler.SaveConfig(_config) != 0)
@@ -287,9 +319,10 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
             _rules = JsonUtils.DeepCopy(previous ?? []);
             RefreshRulesItems();
             NoticeManager.Instance.Enqueue(ResUI.OperationFailed);
-            return;
+            return false;
         }
         AppEvents.ReloadRequested.Publish();
+        return true;
     }
 
     private async Task SaveRoutingAsync()
@@ -335,86 +368,83 @@ public class RoutingRuleSettingViewModel : MyReactiveObject
             return;
         }
 
-        var result = EmbedUtils.LoadResource(fileName);
-        if (result.IsNullOrEmpty())
+        await ImportAsync(async () =>
         {
-            return;
-        }
-        var ret = await AddBatchRoutingRulesAsync(SelectedRouting, result);
-        if (ret == 0)
-        {
-            RefreshRulesItems();
-            await SaveIndependentRulesAsync();
-            NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
-        }
+            if (new FileInfo(fileName).Length > 32 * 1024 * 1024)
+                throw new InvalidDataException("规则文件超过 32 MiB 限制。");
+            using var reader = new StreamReader(fileName, Encoding.UTF8, true);
+            return await RoutingRuleImporter.ReadTextAsync(reader);
+        });
     }
 
     public async Task ImportRulesFromClipboardAsync(string? clipboardData)
     {
         if (clipboardData == null)
         {
-            await _updateView?.Invoke(EViewAction.ImportRulesFromClipboard, null);
+            await _updateView?.Invoke(EViewAction.ImportRulesFromClipboard, this);
             return;
         }
-        var ret = await AddBatchRoutingRulesAsync(SelectedRouting, clipboardData);
-        if (ret == 0)
-        {
-            RefreshRulesItems();
-            await SaveIndependentRulesAsync();
-            NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
-        }
+        await ImportAsync(() => Task.FromResult(clipboardData));
     }
 
     private async Task ImportRulesFromUrl()
     {
-        var url = SelectedRouting.Url;
-        if (url.IsNullOrEmpty())
-        {
-            NoticeManager.Instance.Enqueue(ResUI.MsgNeedUrl);
-            return;
-        }
-
-        var downloadHandle = new DownloadService();
-        var result = await downloadHandle.TryDownloadString(url, true, "");
-        var ret = await AddBatchRoutingRulesAsync(SelectedRouting, result);
-        if (ret == 0)
-        {
-            RefreshRulesItems();
-            await SaveIndependentRulesAsync();
-            NoticeManager.Instance.Enqueue(ResUI.OperationSuccess);
-        }
+        if (IsImporting) return;
+        var source = new RoutingRuleImportSource { Url = SelectedRouting.Url ?? string.Empty };
+        if (_updateView == null || !await _updateView(EViewAction.RoutingImportUrl, source)) return;
+        await ImportRulesFromUrlAsync(source.Url);
     }
 
-    private async Task<int> AddBatchRoutingRulesAsync(RoutingItem routingItem, string? clipboardData)
+    public async Task ImportRulesFromUrlAsync(string url)
     {
-        var blReplace = false;
-        if (await _updateView?.Invoke(EViewAction.AddBatchRoutingRulesYesNo, null) == false)
-        {
-            blReplace = true;
-        }
-        if (clipboardData.IsNullOrEmpty())
-        {
-            return -1;
-        }
-        var lstRules = JsonUtils.Deserialize<List<RulesItem>>(clipboardData);
-        if (lstRules == null)
-        {
-            return -1;
-        }
-        foreach (var rule in lstRules)
-        {
-            rule.Id = Utils.GetGuid(false);
-        }
+        await ImportAsync(() => new DownloadService().DownloadRoutingRulesAsync(url));
+    }
 
-        if (blReplace)
+    private async Task ImportAsync(Func<Task<string>> load)
+    {
+        if (IsImporting) return;
+        IsImporting = true;
+        ImportStatus = "正在读取规则...";
+        try
         {
-            _rules = lstRules;
+            var text = await load();
+            ImportStatus = "正在解析规则...";
+            var result = await Task.Run(() => RoutingRuleImporter.Parse(text));
+            var options = new RoutingRuleImportOptions { Result = result, ExistingCount = _rules.Count };
+            ImportStatus = "请选择导入方式";
+            if (_updateView == null || !await _updateView(EViewAction.RoutingImportOptions, options))
+            {
+                ImportStatus = "已取消导入";
+                return;
+            }
+            if (result.IsClassical)
+            {
+                if (options.OutboundTag.IsNullOrEmpty()) throw new InvalidDataException("请选择导入规则的出口。");
+                foreach (var rule in result.Rules) rule.OutboundTag = options.OutboundTag;
+            }
+            if (options.Replace) _rules = result.Rules;
+            else
+            {
+                // Imported providers must remain reachable before a preset's catch-all.
+                var fallback = result.IsClassical ? _rules.FindIndex(RoutingNodeSelection.IsDefaultRule) : -1;
+                _rules.InsertRange(fallback >= 0 ? fallback : _rules.Count, result.Rules);
+            }
+            RefreshRulesItems();
+            if (!await SaveIndependentRulesAsync())
+            {
+                ImportStatus = "规则保存失败，已恢复原规则";
+                return;
+            }
+            ImportStatus = $"已导入 {result.EntryCount - result.DuplicateCount} 项，合并为 {result.Rules.Count} 条规则"
+                + (result.DuplicateCount > 0 ? $"，去重 {result.DuplicateCount} 项" : string.Empty);
+            NoticeManager.Instance.Enqueue(ImportStatus);
         }
-        else
+        catch (Exception ex)
         {
-            _rules.AddRange(lstRules);
+            ImportStatus = "导入失败：" + ex.Message;
+            NoticeManager.Instance.Enqueue(ImportStatus);
         }
-        return 0;
+        finally { IsImporting = false; }
     }
 
     #endregion Import rules

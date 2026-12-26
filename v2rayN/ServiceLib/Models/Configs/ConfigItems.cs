@@ -5,7 +5,7 @@ public class CoreBasicItem
 {
     public bool LogEnabled { get; set; } = true;
 
-    public string Loglevel { get; set; }
+    public string Loglevel { get; set; } = "info";
 
     public string DefFingerprint { get; set; }
 
@@ -68,9 +68,10 @@ public class GUIItem
 {
     public bool ProxyStunTraffic { get; set; } = true;
     public bool EnableUdpInterception { get; set; } = true;
+    public bool BlockUdpWhenInterceptionFails { get; set; }
     public string UdpInterceptionApplications { get; set; } = "chrome.exe;msedge.exe;firefox.exe;Discord.exe";
     public bool AutoRun { get; set; }
-    public bool EnableStatistics { get; set; }
+    public bool EnableStatistics { get; set; } = true;
     public bool DisplayRealTimeSpeed { get; set; }
     public bool KeepOlderDedupl { get; set; }
     public int AutoUpdateInterval { get; set; }
@@ -116,6 +117,7 @@ public class ConstItem
     public string? GeoSourceUrl { get; set; }
     public string? SrsSourceUrl { get; set; }
     public string? RouteRulesTemplateSourceUrl { get; set; }
+    public string? GithubMirror { get; set; }
 }
 
 [Serializable]
@@ -229,7 +231,6 @@ public class SystemProxyItem
     public ESysProxyType SysProxyType { get; set; }
     public string SystemProxyExceptions { get; set; }
     public bool NotProxyLocalAddress { get; set; } = true;
-    public string SystemProxyAdvancedProtocol { get; set; }
     public string? CustomSystemProxyPacPath { get; set; }
     public string? CustomSystemProxyScriptPath { get; set; }
 }

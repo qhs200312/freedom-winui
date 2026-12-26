@@ -2,42 +2,132 @@
     x:Class="v2rayN.WinUI.Views.UpdateManagerView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-        <CommandBar DefaultLabelPosition="Right" IsOpen="True" IsDynamicOverflowEnabled="False">
+    <Grid RowSpacing="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 操作条 -->
+        <CommandBar Grid.Row="0" DefaultLabelPosition="Right" IsOpen="True" IsDynamicOverflowEnabled="False"
+                    Background="{ThemeResource PanelBrush}" BorderBrush="{ThemeResource PanelStrokeBrush}"
+                    BorderThickness="0,0,0,1">
             <AppBarToggleButton x:Name="PrereleaseButton" Label="检查预发布版本" Icon="Preview" />
             <AppBarButton Label="检查组件" Icon="Refresh" Command="{Binding CheckOnlyCmd}" />
             <AppBarButton Label="更新组件" Icon="Download" Command="{Binding CheckUpdateCmd}" />
         </CommandBar>
-        <Grid x:Name="ApplicationUpdateRow" Grid.Row="1" Padding="12" ColumnSpacing="12" Background="Transparent" DoubleTapped="ApplicationRow_DoubleTapped" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource PanelStrokeBrush}">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="44" /><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <SymbolIcon Symbol="AllApps" VerticalAlignment="Center" />
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                <TextBlock Text="freedom" FontWeight="SemiBold" />
-                <TextBlock x:Name="AppVersionText" FontSize="12" Opacity="0.7" />
+
+        <!-- 应用更新卡：唯一的强视觉元素 -->
+        <Border Grid.Row="1" Style="{StaticResource PanelStyle}" CornerRadius="12" Padding="16,14">
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="44" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border Width="44" Height="44" CornerRadius="12" Background="{ThemeResource AccentSoftBrush}" VerticalAlignment="Center">
+                    <SymbolIcon Symbol="AllApps" Foreground="{ThemeResource BrandBrush}" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="应用 · freedom" FontSize="12" Foreground="{ThemeResource MutedTextBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock x:Name="AppVersionText" FontFamily="Segoe UI Variable Display" FontSize="26" FontWeight="SemiBold" />
+                        <TextBlock x:Name="AppNextVersionText" FontFamily="Segoe UI Variable Display" FontSize="26" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource StateAvailableBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </StackPanel>
+                <Border Grid.Column="2" x:Name="AppStatusTag" Style="{StaticResource StateTagStyle}" Background="{ThemeResource StateIdleTagBrush}" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock x:Name="AppUpdateStatusText" Style="{StaticResource StateTagTextStyle}" Foreground="{ThemeResource StateIdleBrush}" Text="等待检查" />
+                </Border>
+                <Button x:Name="CheckApplicationButton" Grid.Column="3" Width="36" Height="36" Padding="4" CornerRadius="18"
+                        ToolTipService.ToolTip="检查或查看软件更新" AutomationProperties.Name="检查软件更新">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- 区块标题 + 自动更新开关 -->
+        <StackPanel Grid.Row="2" Spacing="8">
+            <StackPanel Spacing="4">
+                <TextBlock Text="代理核心与数据文件" FontFamily="Segoe UI Variable Display" FontSize="17" FontWeight="SemiBold" />
+                <TextBlock Text="勾选后点击“更新组件”批量安装，也可以直接更新单个组件。" FontSize="12.5" Foreground="{ThemeResource MutedTextBrush}" TextWrapping="Wrap" />
             </StackPanel>
-            <TextBlock x:Name="AppUpdateStatusText" Grid.Column="2" Text="等待检查" TextWrapping="Wrap" VerticalAlignment="Center" />
-            <Button x:Name="CheckApplicationButton" Grid.Column="3" Width="34" Height="34" Padding="4"
-                ToolTipService.ToolTip="检查或查看软件更新" AutomationProperties.Name="检查软件更新">
-                <SymbolIcon Symbol="Refresh" />
-            </Button>
-        </Grid>
-        <ListView Grid.Row="2" ItemsSource="{Binding CheckUpdateModels}" SelectionMode="None">
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.ItemTemplate>
-                <DataTemplate>
-                    <Grid MinHeight="54" Padding="12" ColumnSpacing="12" Background="Transparent" DoubleTapped="ComponentRow_DoubleTapped">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="44" /><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="2" Text="{Binding Remarks}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+            <ToggleSwitch x:Name="AutoUpdateCoresToggle" Header="自动更新内核组件" />
+            <TextBlock Text="开启后，等 sing-box 或 Xray 的本地代理就绪，再检查并更新已选内核。安装时连接会短暂中断。"
+                       TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource MutedTextBrush}" />
+        </StackPanel>
+
+        <!-- 组件台账 -->
+        <Border Grid.Row="3" Style="{StaticResource PanelStyle}" Padding="0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="40" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Padding="16,0" Background="{ThemeResource InsetBrush}" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="4" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="88" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="组件" />
+                    <TextBlock Grid.Column="2" VerticalAlignment="Center" Text="状态" />
+                    <TextBlock Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right" Text="操作" />
+                </Grid>
+                <ListView Grid.Row="1" x:Name="ComponentList" ItemsSource="{Binding CheckUpdateModels}" SelectionMode="None">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="MinHeight" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid MinHeight="56" Padding="14,10" ColumnSpacing="12" Background="Transparent" DoubleTapped="ComponentRow_DoubleTapped">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="4" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="88" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- 状态轨：状态的第一视觉编码 -->
+                                <Border Grid.Column="0" Style="{StaticResource StateRailStyle}"
+                                        Background="{Binding StatusKind, Converter={StaticResource StatusKindBrushConverter}}"
+                                        VerticalAlignment="Stretch" />
+
+                                <!-- 组件名：勾选 + 字形 + 名称 -->
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="11" VerticalAlignment="Center">
+                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" MinWidth="0" />
+                                    <Border Width="30" Height="30" CornerRadius="8" Background="{ThemeResource AccentSoftBrush}" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayName, Converter={StaticResource InitialLetterConverter}}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Foreground="{ThemeResource BrandBrush}" FontWeight="SemiBold" FontSize="13" />
+                                    </Border>
+                                    <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <!-- 状态：标签承载语义色 -->
+                                <Border Grid.Column="2" Style="{StaticResource StateTagStyle}"
+                                        Background="{Binding StatusKind, Converter={StaticResource StatusKindBrushConverter}}"
+                                        VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{Binding Remarks}" Style="{StaticResource StateTagTextStyle}"
+                                               Foreground="{Binding StatusKind, Converter={StaticResource StatusKindBrushConverter}, ConverterParameter=foreground}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </Border>
+
+                                <Button Grid.Column="3" Content="更新" HorizontalAlignment="Stretch" Padding="0,6" FontSize="12" Click="ComponentUpdate_Click" AutomationProperties.Name="更新此组件" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Border>
     </Grid>
 </UserControl>

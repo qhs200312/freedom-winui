@@ -19,6 +19,24 @@ public class CheckUpdateViewModel : MyReactiveObject
     public ReactiveCommand<Unit, Unit> CheckUpdateCmd { get; }
     public ReactiveCommand<Unit, Unit> CheckOnlyCmd { get; }
     [Reactive] public bool EnableCheckPreReleaseUpdate { get; set; }
+    public bool AutoUpdateCores => _config.CheckUpdateItem.AutoUpdateCores;
+
+    public async Task<bool> SetAutoUpdateCoresAsync(bool enabled)
+    {
+        var previous = AutoUpdateCores;
+        var previousSelection = _config.CheckUpdateItem.SelectedCoreTypes;
+        _config.CheckUpdateItem.AutoUpdateCores = enabled;
+        if (enabled) StoreSelectedCoreTypes();
+        if (await ConfigHandler.SaveConfig(_config) != 0)
+        {
+            _config.CheckUpdateItem.AutoUpdateCores = previous;
+            _config.CheckUpdateItem.SelectedCoreTypes = previousSelection;
+            NoticeManager.Instance.Enqueue(ResUI.OperationFailed);
+            return false;
+        }
+        AppEvents.AutomaticCoreUpdatesChanged.Publish();
+        return true;
+    }
 
     public CheckUpdateViewModel(Func<EViewAction, object?, Task<bool>>? updateView)
         : this(updateView, includeAppUpdates: true) { }
@@ -115,7 +133,7 @@ public class CheckUpdateViewModel : MyReactiveObject
         await SaveSelectedCoreTypes();
     }
 
-    private async Task SaveSelectedCoreTypes()
+    private void StoreSelectedCoreTypes()
     {
         var preserveAppSelection = !_includeAppUpdates
             && (_config.CheckUpdateItem.SelectedCoreTypes?.Contains(_v2rayN.ToString()) ?? true);
@@ -125,12 +143,19 @@ public class CheckUpdateViewModel : MyReactiveObject
                             .ToList();
         if (preserveAppSelection) _config.CheckUpdateItem.SelectedCoreTypes.Add(_v2rayN.ToString());
 
-        await ConfigHandler.SaveConfig(_config);
+    }
+
+    private Task SaveSelectedCoreTypes()
+    {
+        StoreSelectedCoreTypes();
+        return ConfigHandler.SaveConfig(_config);
     }
 
     private async Task CheckOnly()
     {
-        await Task.Run(CheckOnlyTask);
+        await CoreUpdateGate.WaitAsync(UpdateLifetime.Token);
+        try { await Task.Run(CheckOnlyTask); }
+        finally { CoreUpdateGate.Release(); }
     }
 
     private async Task CheckUpdate()
@@ -160,31 +185,50 @@ public class CheckUpdateViewModel : MyReactiveObject
         finally { CoreUpdateGate.Release(); }
     }
 
-    public async Task AutoUpdateCoresAsync(IEnumerable<ECoreType> availableTypes, CancellationToken cancellationToken = default)
+    public async Task<bool> AutoUpdateCoresAsync(CoreUpdateRoute route, CancellationToken downloadsCancelled,
+        CancellationToken cancellationToken)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, UpdateLifetime.Token);
-        await CoreUpdateGate.WaitAsync(operation.Token);
+        using var network = CancellationTokenSource.CreateLinkedTokenSource(operation.Token, route.Stopping, downloadsCancelled);
+        if (!await CoreUpdateGate.WaitAsync(0, network.Token)) return false;
+        var selected = new List<CheckUpdateModel>();
         try
         {
             _automaticRun = true;
             _updateToken = operation.Token;
-            if (!_config.CheckUpdateItem.AutoUpdateCores) return;
-            var selected = availableTypes.Distinct()
-                .Where(type => type != _v2rayN && CoreInfoManager.Instance.IsCheckUpdateSupported(type))
+            if (!AutoUpdateCores) return false;
+            var ready = await route.WaitUntilReadyAsync(network.Token);
+            network.Token.ThrowIfCancellationRequested();
+            if (!ready) return false;
+            selected = CoreInfoManager.Instance.GetCheckUpdateCoreTypes()
+                .Where(type => type != _v2rayN)
                 .Where(type => _config.CheckUpdateItem.SelectedCoreTypes?.Contains(type.ToString()) ?? true)
                 .Select(type => new CheckUpdateModel { CoreType = type }).ToList();
-            if (selected.Count == 0) return;
             _lstUpdated = selected;
+            var succeeded = true;
             foreach (var item in selected)
             {
-                _updateToken.ThrowIfCancellationRequested();
-                await CheckUpdateCore(item, CoreInfoManager.Instance.GetCheckPreRelease(
-                    item.CoreType!.Value, _config.CheckUpdateItem.CheckPreReleaseUpdate));
+                network.Token.ThrowIfCancellationRequested();
+                if (!AutoUpdateCores) return false;
+                succeeded &= await CheckUpdateCore(item, CoreInfoManager.Instance.GetCheckPreRelease(
+                    item.CoreType!.Value, _config.CheckUpdateItem.CheckPreReleaseUpdate), route.Proxy, network.Token);
             }
-            _updateToken.ThrowIfCancellationRequested();
-            await UpdateFinished();
+            network.Token.ThrowIfCancellationRequested();
+            await UpdateFinished(network.Token);
+            return succeeded;
         }
-        finally { CoreUpdateGate.Release(); }
+        finally
+        {
+            foreach (var item in selected.Where(item => !string.IsNullOrEmpty(item.FileName)))
+            {
+                try { File.Delete(item.FileName!); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Logging.SaveLog("Automatic core update package cleanup", ex);
+                }
+            }
+            CoreUpdateGate.Release();
+        }
     }
 
     public static async Task StopUpdatesAsync()
@@ -330,7 +374,8 @@ public class CheckUpdateViewModel : MyReactiveObject
             .ContinueWith(t => UpdatedPlusPlus(_v2rayN, ""));
     }
 
-    private async Task CheckUpdateCore(CheckUpdateModel model, bool preRelease)
+    private async Task<bool> CheckUpdateCore(CheckUpdateModel model, bool preRelease, IWebProxy? requiredProxy = null,
+        CancellationToken? downloadToken = null)
     {
         async Task _updateUI(bool success, string msg)
         {
@@ -344,12 +389,15 @@ public class CheckUpdateViewModel : MyReactiveObject
 
         if (model.CoreType.HasValue)
         {
-            await new UpdateService(_config, _updateUI).CheckUpdateCore(model.CoreType.Value, preRelease, _updateToken);
+            var result = await new UpdateService(_config, _updateUI, requiredProxy)
+                .CheckUpdateCore(model.CoreType.Value, preRelease, downloadToken ?? _updateToken);
             UpdatedPlusPlus(model.CoreType, "");
+            return result;
         }
+        return false;
     }
 
-    private async Task UpdateFinished()
+    private async Task UpdateFinished(CancellationToken beforeInstall = default)
     {
         if (_lstUpdated.Count > 0 && _lstUpdated.Count(x => x.IsFinished == true) == _lstUpdated.Count)
         {
@@ -372,6 +420,7 @@ public class CheckUpdateViewModel : MyReactiveObject
                     preparing = null;
                 }
                 _updateToken.ThrowIfCancellationRequested();
+                beforeInstall.ThrowIfCancellationRequested();
                 if (_automaticRun && !_config.CheckUpdateItem.AutoUpdateCores) return;
                 // Evaluate running intent after downloads, immediately before stopping the core.
                 _reloadAfterUpdate = !_automaticRun || Enum.IsDefined(AppManager.Instance.RunningCoreType);
@@ -515,6 +564,10 @@ public class CheckUpdateViewModel : MyReactiveObject
             return;
         }
         found.Remarks = model.Remarks;
+        if (!string.IsNullOrEmpty(model.StatusKind))
+        {
+            found.StatusKind = model.StatusKind;
+        }
         await Task.CompletedTask;
     }
 }

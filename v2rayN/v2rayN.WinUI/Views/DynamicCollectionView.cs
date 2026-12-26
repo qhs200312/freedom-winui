@@ -60,24 +60,44 @@ public sealed class DynamicCollectionView : UserControl
         {
             List.DoubleTapped += async (_, _) => await routing.RoutingAdvancedEditAsync(false);
         }
+        FrameworkElement listHost = List;
         if (viewModel is SubSettingViewModel subscriptions)
         {
             List.DisplayMemberPath = string.Empty;
-            List.ItemTemplate = (DataTemplate)XamlReader.Load("""
-                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                    <StackPanel Padding="8,10" Spacing="4">
-                        <TextBlock Text="{Binding Remarks}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Url}" FontSize="12" Opacity="0.75" TextTrimming="CharacterEllipsis"
-                            IsTextSelectionEnabled="True" ToolTipService.ToolTip="{Binding Url}" />
-                    </StackPanel>
-                </DataTemplate>
-                """);
+            List.Margin = new Thickness(0);
+            // Compiled resource: XamlReader.Load cannot instantiate local converter types at runtime.
+            List.ItemTemplate = (DataTemplate)Application.Current.Resources["SubscriptionItemTemplate"];
             List.ItemContainerStyle = new Style { TargetType = typeof(ListViewItem) };
             List.ItemContainerStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+            List.ItemContainerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
+            List.ItemContainerStyle.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0)));
             List.DoubleTapped += async (_, _) => await subscriptions.EditSubAsync(false);
             var refresh = new AppBarButton { Label = "刷新", Icon = new SymbolIcon(Symbol.Refresh) };
             refresh.Click += async (_, _) => await RefreshSubscriptionsAsync(subscriptions);
             bar.PrimaryCommands.Add(refresh);
+
+            var emptyHint = (TextBlock)XamlReader.Load("""
+                <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                           Text="暂无订阅。点击“添加”输入订阅链接开始使用。"
+                           Foreground="{ThemeResource MutedTextBrush}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,24,0,24" />
+                """);
+            emptyHint.SetBinding(VisibilityProperty, new Binding
+            {
+                Source = subscriptions,
+                Path = new PropertyPath("SubItems.Count"),
+                Converter = new EmptyToVisibilityConverter()
+            });
+            var listGrid = new Grid();
+            listGrid.Children.Add(List);
+            listGrid.Children.Add(emptyHint);
+            listHost = new Border
+            {
+                Style = (Style)Application.Current.Resources["PanelStyle"],
+                Padding = new Thickness(4),
+                Child = listGrid
+            };
+
             Loaded += async (_, _) =>
             {
                 _subscriptionViewLoaded = true;
@@ -96,8 +116,8 @@ public sealed class DynamicCollectionView : UserControl
                 _subscriptionRefresh = null;
             };
         }
-        Grid.SetRow(List, 1);
-        root.Children.Add(List);
+        Grid.SetRow(listHost, 1);
+        root.Children.Add(listHost);
         Content = root;
     }
 

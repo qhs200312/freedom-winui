@@ -76,18 +76,7 @@ public static class SysProxyHandler
             strExceptions = $"<local>;{strExceptions}";
         }
 
-        strProxy = string.Empty;
-        if (config.SystemProxyItem.SystemProxyAdvancedProtocol.IsNullOrEmpty())
-        {
-            strProxy = $"{Global.Loopback}:{port}";
-        }
-        else
-        {
-            strProxy = config.SystemProxyItem.SystemProxyAdvancedProtocol
-                .Replace("{ip}", Global.Loopback)
-                .Replace("{http_port}", port.ToString())
-                .Replace("{socks_port}", port.ToString());
-        }
+        strProxy = $"{Global.Loopback}:{port}";
     }
 
     [SupportedOSPlatform("windows")]

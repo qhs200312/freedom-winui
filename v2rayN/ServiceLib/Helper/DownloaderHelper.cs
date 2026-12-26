@@ -64,7 +64,8 @@ public class DownloaderHelper
         return await reader.ReadToEndAsync(cts.Token);
     }
 
-    public async Task DownloadDataAsync4Speed(IWebProxy webProxy, string url, IProgress<string> progress, int timeout)
+    public async Task DownloadDataAsync4Speed(IWebProxy webProxy, string url, IProgress<string> progress, int timeout,
+        CancellationToken cancellationToken = default)
     {
         if (url.IsNullOrEmpty())
         {
@@ -129,7 +130,7 @@ public class DownloaderHelper
             }
         };
         //progress.Report("......");
-        using var cts = new CancellationTokenSource();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromSeconds(timeout));
         await using var stream = await downloader.DownloadFileTaskAsync(address: url, cts.Token);
 

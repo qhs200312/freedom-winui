@@ -51,6 +51,7 @@ public class OptionSettingViewModel : MyReactiveObject
     [Reactive] public bool EnableStatistics { get; set; }
     [Reactive] public bool ProxyStunTraffic { get; set; }
     [Reactive] public bool EnableUdpInterception { get; set; }
+    [Reactive] public bool BlockUdpWhenInterceptionFails { get; set; }
     [Reactive] public string UdpInterceptionApplications { get; set; }
     [Reactive] public bool KeepOlderDedupl { get; set; }
     [Reactive] public bool DisplayRealTimeSpeed { get; set; }
@@ -62,6 +63,7 @@ public class OptionSettingViewModel : MyReactiveObject
     [Reactive] public bool DoubleClick2Activate { get; set; }
     [Reactive] public int AutoUpdateInterval { get; set; }
     [Reactive] public bool AutoUpdateCores { get; set; }
+    private bool _loadedAutoUpdateCores;
     [Reactive] public int TrayMenuServersLimit { get; set; }
     [Reactive] public string CurrentFontFamily { get; set; }
     [Reactive] public int SpeedTestTimeout { get; set; }
@@ -71,6 +73,7 @@ public class OptionSettingViewModel : MyReactiveObject
     [Reactive] public int MixedConcurrencyCount { get; set; }
     [Reactive] public bool EnableHWA { get; set; }
     [Reactive] public string SubConvertUrl { get; set; }
+    [Reactive] public string GithubMirror { get; set; }
     [Reactive] public int MainGirdOrientation { get; set; }
     [Reactive] public string GeoFileSourceUrl { get; set; }
     [Reactive] public string SrsFileSourceUrl { get; set; }
@@ -92,7 +95,6 @@ public class OptionSettingViewModel : MyReactiveObject
     #region System proxy
 
     [Reactive] public bool NotProxyLocalAddress { get; set; }
-    [Reactive] public string SystemProxyAdvancedProtocol { get; set; }
     [Reactive] public string SystemProxyExceptions { get; set; }
     [Reactive] public string CustomSystemProxyPacPath { get; set; }
     [Reactive] public string CustomSystemProxyScriptPath { get; set; }
@@ -214,6 +216,7 @@ public class OptionSettingViewModel : MyReactiveObject
         EnableStatistics = _config.GuiItem.EnableStatistics;
         ProxyStunTraffic = _config.GuiItem.ProxyStunTraffic;
         EnableUdpInterception = _config.GuiItem.EnableUdpInterception;
+        BlockUdpWhenInterceptionFails = _config.GuiItem.BlockUdpWhenInterceptionFails;
         UdpInterceptionApplications = _config.GuiItem.UdpInterceptionApplications;
         DisplayRealTimeSpeed = _config.GuiItem.DisplayRealTimeSpeed;
         KeepOlderDedupl = _config.GuiItem.KeepOlderDedupl;
@@ -224,7 +227,7 @@ public class OptionSettingViewModel : MyReactiveObject
         EnableDragDropSort = _config.UiItem.EnableDragDropSort;
         DoubleClick2Activate = _config.UiItem.DoubleClick2Activate;
         AutoUpdateInterval = _config.GuiItem.AutoUpdateInterval;
-        AutoUpdateCores = _config.CheckUpdateItem.AutoUpdateCores;
+        AutoUpdateCores = _loadedAutoUpdateCores = _config.CheckUpdateItem.AutoUpdateCores;
         TrayMenuServersLimit = _config.GuiItem.TrayMenuServersLimit;
         CurrentFontFamily = _config.UiItem.CurrentFontFamily;
         SpeedTestTimeout = _config.SpeedTestItem.SpeedTestTimeout;
@@ -234,6 +237,7 @@ public class OptionSettingViewModel : MyReactiveObject
         UdpTestTarget = _config.SpeedTestItem.UdpTestTarget;
         EnableHWA = _config.GuiItem.EnableHWA;
         SubConvertUrl = _config.ConstItem.SubConvertUrl;
+        GithubMirror = _config.ConstItem.GithubMirror;
         MainGirdOrientation = (int)_config.UiItem.MainGirdOrientation;
         GeoFileSourceUrl = _config.ConstItem.GeoSourceUrl;
         SrsFileSourceUrl = _config.ConstItem.SrsSourceUrl;
@@ -246,7 +250,6 @@ public class OptionSettingViewModel : MyReactiveObject
         #region System proxy
 
         NotProxyLocalAddress = _config.SystemProxyItem.NotProxyLocalAddress;
-        SystemProxyAdvancedProtocol = _config.SystemProxyItem.SystemProxyAdvancedProtocol;
         SystemProxyExceptions = _config.SystemProxyItem.SystemProxyExceptions;
         CustomSystemProxyPacPath = _config.SystemProxyItem.CustomSystemProxyPacPath;
         CustomSystemProxyScriptPath = _config.SystemProxyItem.CustomSystemProxyScriptPath;
@@ -335,10 +338,14 @@ public class OptionSettingViewModel : MyReactiveObject
             NoticeManager.Instance.Enqueue(ResUI.FillLocalListeningPort);
             return;
         }
+        var coreLogChanged = LogEnabled != _config.CoreBasicItem.LogEnabled
+                             || Loglevel != _config.CoreBasicItem.Loglevel;
+        var autoUpdateCoresChanged = AutoUpdateCores != _loadedAutoUpdateCores;
         var privacyChanged = ProxyStunTraffic != _config.GuiItem.ProxyStunTraffic
                              || EnableUdpInterception != _config.GuiItem.EnableUdpInterception
+                             || BlockUdpWhenInterceptionFails != _config.GuiItem.BlockUdpWhenInterceptionFails
                              || UdpInterceptionApplications != _config.GuiItem.UdpInterceptionApplications;
-        if (EnableUdpInterception)
+        if (EnableUdpInterception || BlockUdpWhenInterceptionFails)
         {
             try
             {
@@ -423,6 +430,7 @@ public class OptionSettingViewModel : MyReactiveObject
         _config.GuiItem.EnableStatistics = EnableStatistics;
         _config.GuiItem.ProxyStunTraffic = ProxyStunTraffic;
         _config.GuiItem.EnableUdpInterception = EnableUdpInterception;
+        _config.GuiItem.BlockUdpWhenInterceptionFails = BlockUdpWhenInterceptionFails;
         _config.GuiItem.UdpInterceptionApplications = UdpInterceptionApplications;
         _config.GuiItem.DisplayRealTimeSpeed = DisplayRealTimeSpeed;
         _config.GuiItem.KeepOlderDedupl = KeepOlderDedupl;
@@ -431,7 +439,7 @@ public class OptionSettingViewModel : MyReactiveObject
         _config.UiItem.Hide2TrayWhenClose = Hide2TrayWhenClose;
         _config.UiItem.MacOSShowInDock = MacOSShowInDock;
         _config.GuiItem.AutoUpdateInterval = AutoUpdateInterval;
-        _config.CheckUpdateItem.AutoUpdateCores = AutoUpdateCores;
+        if (autoUpdateCoresChanged) _config.CheckUpdateItem.AutoUpdateCores = AutoUpdateCores;
         _config.UiItem.EnableDragDropSort = EnableDragDropSort;
         _config.UiItem.DoubleClick2Activate = DoubleClick2Activate;
         _config.GuiItem.TrayMenuServersLimit = TrayMenuServersLimit;
@@ -443,6 +451,7 @@ public class OptionSettingViewModel : MyReactiveObject
         _config.SpeedTestItem.UdpTestTarget = UdpTestTarget;
         _config.GuiItem.EnableHWA = EnableHWA;
         _config.ConstItem.SubConvertUrl = SubConvertUrl;
+        _config.ConstItem.GithubMirror = GithubMirror;
         _config.UiItem.MainGirdOrientation = (EGirdOrientation)MainGirdOrientation;
         _config.ConstItem.GeoSourceUrl = GeoFileSourceUrl;
         _config.ConstItem.SrsSourceUrl = SrsFileSourceUrl;
@@ -453,7 +462,6 @@ public class OptionSettingViewModel : MyReactiveObject
         //systemProxy
         _config.SystemProxyItem.SystemProxyExceptions = SystemProxyExceptions;
         _config.SystemProxyItem.NotProxyLocalAddress = NotProxyLocalAddress;
-        _config.SystemProxyItem.SystemProxyAdvancedProtocol = SystemProxyAdvancedProtocol;
         _config.SystemProxyItem.CustomSystemProxyPacPath = CustomSystemProxyPacPath;
         _config.SystemProxyItem.CustomSystemProxyScriptPath = CustomSystemProxyScriptPath;
 
@@ -472,6 +480,11 @@ public class OptionSettingViewModel : MyReactiveObject
 
         if (await ConfigHandler.SaveConfig(_config) == 0)
         {
+            if (autoUpdateCoresChanged)
+            {
+                _loadedAutoUpdateCores = AutoUpdateCores;
+                AppEvents.AutomaticCoreUpdatesChanged.Publish();
+            }
             await AutoStartupHandler.UpdateTask(_config);
             AppManager.Instance.Reset();
 
@@ -481,7 +494,7 @@ public class OptionSettingViewModel : MyReactiveObject
             }
             else
             {
-                if (privacyChanged)
+                if (privacyChanged || coreLogChanged)
                 {
                     AppEvents.ReloadRequested.Publish();
                 }

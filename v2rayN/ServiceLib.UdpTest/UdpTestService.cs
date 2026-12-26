@@ -105,50 +105,28 @@ public class UdpTestService
 
         var (targetHost, targetPort) = ParseHostAndPort(targetServerHost);
 
-        byte[] udpReceiveResult = null;
-
-        // Get minimum round trip time from two attempts
-        var roundTripTime = TimeSpan.MaxValue;
-
         for (var attempt = 0; attempt < 2; attempt++)
         {
+            using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            attemptTimeout.CancelAfter(TimeSpan.FromTicks(Math.Max(1, operationTimeout.Ticks / 2)));
             try
             {
-                var stopwatch = new Stopwatch();
-                stopwatch.Start();
+                var stopwatch = Stopwatch.StartNew();
                 await channel.SendAsync(targetHost, targetPort, udpRequestPacket).ConfigureAwait(false);
-                var (_, receiveResult) = await channel.ReceiveAsync(cancellationToken).ConfigureAwait(false);
-                stopwatch.Stop();
-
-                udpReceiveResult = receiveResult;
-
-                var currentRoundTripTime = stopwatch.Elapsed;
-                if (currentRoundTripTime < roundTripTime)
+                while (true)
                 {
-                    roundTripTime = currentRoundTripTime;
+                    var (_, receiveResult) = await channel.ReceiveAsync(attemptTimeout.Token).ConfigureAwait(false);
+                    // Accept the first verified reply. An unrelated packet or a lost second
+                    // response must not overwrite an already successful probe.
+                    if (_udpTest.VerifyAndExtractUdpResponse(receiveResult))
+                        return stopwatch.Elapsed;
                 }
             }
-            catch
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt == 0)
             {
-                if (attempt == 1 && roundTripTime == TimeSpan.MaxValue)
-                {
-                    throw;
-                }
+                // Reserve time for a retransmission when the first datagram is lost.
             }
         }
-
-        if ((udpReceiveResult?.Length ?? 0) < 4 + 1 + 4 + 2)
-        {
-            throw new Exception("Received NTP response is too short.");
-        }
-
-        if (udpReceiveResult != null && _udpTest.VerifyAndExtractUdpResponse(udpReceiveResult))
-        {
-            return roundTripTime;
-        }
-        else
-        {
-            throw new Exception("Failed to verify and extract UDP response.");
-        }
+        throw new TimeoutException("No verified UDP response was received.");
     }
 }

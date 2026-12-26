@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>freedom-udp-protection-test</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\ServiceLib\Services\Privacy\WfpUdpBlockSession.cs" Link="WfpUdpBlockSession.cs" />
+  </ItemGroup>
+</Project>

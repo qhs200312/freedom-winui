@@ -9,6 +9,8 @@ public class RulesItemModel : RulesItem
     public string Protocols { get; set; }
     public string RuleTypeName { get; set; }
     public string? OutboundDisplayName { get; set; }
+    public string GroupName { get; set; } = "其他";
 
-    public string DisplayName => $"{(Domains.IsNotEmpty() ? Domains : Remarks)}  |  {OutboundDisplayName ?? OutboundTag}";
+    public string DisplayTarget => Domains.IsNotEmpty() ? Domains : Remarks;
+    public string DisplayName => $"{DisplayTarget}  |  {OutboundDisplayName ?? OutboundTag}";
 }

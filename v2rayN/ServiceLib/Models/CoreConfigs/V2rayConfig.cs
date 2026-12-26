@@ -247,6 +247,7 @@ public class DnsServer4Ray
     public bool? skipFallback { get; set; }
     public List<string>? expectedIPs { get; set; }
     public string? tag { get; set; }
+    public bool? finalQuery { get; set; }
 }
 
 public class Routing4Ray

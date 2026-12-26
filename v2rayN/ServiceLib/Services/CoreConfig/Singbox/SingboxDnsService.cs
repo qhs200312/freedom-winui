@@ -451,12 +451,26 @@ public partial class CoreConfigSingboxService
                     rule4Fake.rewrite_ttl = 1;
                     _coreConfig.dns.rules.Add(rule4Fake);
                 }
-                rule.server = Global.SingboxRemoteDNSTag;
+                rule.server = GetWebsiteDnsServer(item.OutboundTag);
                 rule.strategy = Utils.DomainStrategy4Sbox(simpleDnsItem.Strategy4Proxy);
             }
 
             _coreConfig.dns.rules.Add(rule);
         }
+    }
+
+    private string GetWebsiteDnsServer(string? reference)
+    {
+        if (!RoutingNodeSelection.TryGetIndexId(reference, out _)) return Global.SingboxRemoteDNSTag;
+        var outbound = GenRoutingUserRuleOutbound(reference!);
+        var tag = WebsiteRoutingPolicy.DnsTag(outbound);
+        if (_coreConfig.dns.servers.Any(server => server.tag == tag)) return tag;
+        var server = JsonUtils.DeepCopy(_coreConfig.dns.servers.Single(server => server.tag == Global.SingboxRemoteDNSTag));
+        server.tag = tag;
+        server.detour = outbound;
+        _coreConfig.dns.servers.Add(server);
+        _coreConfig.dns.independent_cache = true;
+        return tag;
     }
 
     private void GenMinimizedDns()

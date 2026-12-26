@@ -294,6 +294,15 @@ public class ProfilesViewModel : MyReactiveObject
             return;
         }
 
+        if (result.ClearIpQuality) item.IpQuality = null;
+        if (result.IpQuality != null && !_config.UiItem.HideColumnIpInfo)
+        {
+            var current = await AppManager.Instance.GetProfileItem(result.IndexId);
+            if (current != null && Services.IpQuality.NodeIpQualityProbe.Fingerprint(current) == result.ConfigurationFingerprint
+                && ProfileItems.Contains(item))
+                item.IpQuality = result.IpQuality;
+        }
+
         if (result.Delay.IsNotEmpty())
         {
             item.Delay = result.Delay.ToInt();
@@ -312,9 +321,9 @@ public class ProfilesViewModel : MyReactiveObject
 
     public async Task UpdateStatistics(ServerSpeedItem update)
     {
+        // Statistics arrive once per second; refresh the list on every tick so usage stays live.
         if (!_config.GuiItem.EnableStatistics
-            || (update.ProxyUp + update.ProxyDown) <= 0
-            || DateTime.Now.Second % 3 != 0)
+            || (update.ProxyUp + update.ProxyDown) <= 0)
         {
             return;
         }
@@ -375,6 +384,8 @@ public class ProfilesViewModel : MyReactiveObject
 
     private async Task RefreshServersBiz()
     {
+        // Editing/subscription replacement rebuilds the list. Never attach an old core's result to new configuration.
+        _speedtestService?.ExitLoop();
         var lstModel = await GetProfileItemsEx(_config.SubIndexId, _serverFilter);
         _lstProfile = JsonUtils.Deserialize<List<ProfileItem>>(JsonUtils.Serialize(lstModel)) ?? [];
 
@@ -440,10 +451,10 @@ public class ProfilesViewModel : MyReactiveObject
                         DelayVal = t33?.Delay != 0 ? $"{t33?.Delay}" : string.Empty,
                         SpeedVal = t33?.Speed > 0 ? $"{t33?.Speed}" : t33?.Message ?? string.Empty,
                         IpInfo = t33?.IpInfo ?? string.Empty,
-                        TodayDown = t22 == null ? "" : Utils.HumanFy(t22.TodayDown),
-                        TodayUp = t22 == null ? "" : Utils.HumanFy(t22.TodayUp),
-                        TotalDown = t22 == null ? "" : Utils.HumanFy(t22.TotalDown),
-                        TotalUp = t22 == null ? "" : Utils.HumanFy(t22.TotalUp)
+                        TodayDown = t22 == null ? "0 B" : Utils.HumanFy(t22.TodayDown),
+                        TodayUp = t22 == null ? "0 B" : Utils.HumanFy(t22.TodayUp),
+                        TotalDown = t22 == null ? "0 B" : Utils.HumanFy(t22.TotalDown),
+                        TotalUp = t22 == null ? "0 B" : Utils.HumanFy(t22.TotalUp)
                     }).OrderBy(t => t.Sort).ToList();
 
         return lstModel;
@@ -802,6 +813,11 @@ public class ProfilesViewModel : MyReactiveObject
             return;
         }
 
+        if (context.XrayRoutingBridges.Count > 0)
+        {
+            NoticeManager.Instance.Enqueue("此配置包含由应用管理的 Xray 网站分流辅助内核，暂不支持导出为独立配置。");
+            return;
+        }
         if (blClipboard)
         {
             var result = await CoreConfigHandler.GenerateClientConfig(context, null);
@@ -830,6 +846,11 @@ public class ProfilesViewModel : MyReactiveObject
         var (context, validatorResult) = await CoreConfigContextBuilder.Build(_config, item);
         if (NoticeManager.Instance.NotifyValidatorResult(validatorResult) && !validatorResult.Success)
         {
+            return;
+        }
+        if (context.XrayRoutingBridges.Count > 0)
+        {
+            NoticeManager.Instance.Enqueue("此配置包含由应用管理的 Xray 网站分流辅助内核，暂不支持导出为独立配置。");
             return;
         }
         var result = await CoreConfigHandler.GenerateClientConfig(context, fileName);

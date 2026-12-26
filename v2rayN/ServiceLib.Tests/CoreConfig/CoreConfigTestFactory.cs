@@ -58,8 +58,7 @@ internal static class CoreConfigTestFactory
             SystemProxyItem =
                 new SystemProxyItem
                 {
-                    SystemProxyExceptions = string.Empty,
-                    SystemProxyAdvancedProtocol = string.Empty
+                    SystemProxyExceptions = string.Empty
                 },
             WebDavItem = new WebDavItem(),
             CheckUpdateItem = new CheckUpdateItem(),

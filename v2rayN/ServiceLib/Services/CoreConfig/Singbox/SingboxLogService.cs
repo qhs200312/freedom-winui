@@ -25,11 +25,9 @@ public partial class CoreConfigSingboxService
             {
                 _coreConfig.log.disabled = true;
             }
-            if (_config.CoreBasicItem.LogEnabled)
-            {
-                var dtNow = DateTime.Now;
-                _coreConfig.log.output = Utils.GetLogPath($"sbox_{dtNow:yyyy-MM-dd}.txt");
-            }
+            // The process output feeds the live view. The application mirrors it to
+            // disk when requested; a core file output would silence the live view.
+            _coreConfig.log.output = null;
         }
         catch (Exception ex)
         {

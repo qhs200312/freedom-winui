@@ -415,6 +415,11 @@ public class MainWindowViewModel : MyReactiveObject
             await _updateView?.Invoke(EViewAction.AddServerViaClipboard, null);
             return;
         }
+        if (ClipboardSubscriptionImport.GetValidationError(clipboardData) is { } invalidSubscription)
+        {
+            NoticeManager.Instance.SendMessageAndEnqueue(invalidSubscription);
+            return;
+        }
         var ret = await ConfigHandler.AddBatchServers(_config, clipboardData, _config.SubIndexId, false);
         if (ret > 0)
         {

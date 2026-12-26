@@ -258,8 +258,13 @@ public sealed class TrayIconService : IDisposable
         AppendMenu(menu, 0, 900, "退出");
         GetCursorPos(out var point);
         SetForegroundWindow(_windowHandle);
-        var command = TrackPopupMenu(menu, 0x100, point.X, point.Y, 0, _windowHandle, 0);
+        // TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN | TPM_WORKAREA:
+        // open the menu up-left from the tray cursor so the last item (exit) stays
+        // above the taskbar instead of being clipped by it.
+        var command = TrackPopupMenu(menu, 0x10128, point.X, point.Y, 0, _windowHandle, 0);
         DestroyMenu(menu);
+        // Flush the menu's modal state so the next tray click is not swallowed.
+        PostMessage(_windowHandle, 0x0000, 0, 0);
         if (command == 100)
         {
             _dispatcher.TryEnqueue(() => ShowRequested?.Invoke());
@@ -373,6 +378,7 @@ public sealed class TrayIconService : IDisposable
     [DllImport("user32.dll")] private static extern uint TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint window, nint rect);
     [DllImport("user32.dll")] private static extern bool DestroyMenu(nint menu);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PointNative point);
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
 }
 
 public sealed record TrayMenuEntry(string Id, string Text);

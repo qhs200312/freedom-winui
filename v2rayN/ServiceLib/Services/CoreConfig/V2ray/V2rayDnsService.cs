@@ -82,7 +82,7 @@ public partial class CoreConfigV2rayService
                 .ToList();
             if (directDnsTags.Count > 0)
             {
-                _coreConfig.routing.rules.Add(new()
+                AddDnsRoute(new()
                 {
                     type = "field",
                     inboundTag = directDnsTags,
@@ -92,7 +92,7 @@ public partial class CoreConfigV2rayService
 
             var finalRule = BuildFinalRule();
             dnsItem.tag = Global.DnsTag;
-            _coreConfig.routing.rules.Add(new()
+            AddDnsRoute(new()
             {
                 type = "field",
                 inboundTag = [Global.DnsTag],
@@ -119,6 +119,7 @@ public partial class CoreConfigV2rayService
         var directGeositeList = new List<string>();
         var proxyDomainList = new List<string>();
         var proxyGeositeList = new List<string>();
+        var pinnedDomains = new Dictionary<string, List<string>>();
         var expectedDomainList = new List<string>();
         var expectedIPs = new List<string>();
         var regionName = string.Empty;
@@ -171,9 +172,7 @@ public partial class CoreConfigV2rayService
             }
         }
 
-        var routing = context.RoutingItem;
-        List<RulesItem>? rules = null;
-        rules = JsonUtils.Deserialize<List<RulesItem>>(routing?.RuleSet) ?? [];
+        var rules = context.RoutingRules;
         foreach (var item in rules)
         {
             if (!item.Enabled || item.Domain is null || item.Domain.Count == 0)
@@ -195,6 +194,13 @@ public partial class CoreConfigV2rayService
 
                 var normalizedDomain = domain.Replace(Global.RoutingRuleComma, ",");
 
+                if (RoutingNodeSelection.TryGetIndexId(item.OutboundTag, out _))
+                {
+                    if (!pinnedDomains.TryGetValue(item.OutboundTag!, out var domains))
+                        pinnedDomains[item.OutboundTag!] = domains = [];
+                    if (!domains.Contains(normalizedDomain)) domains.Add(normalizedDomain);
+                    continue;
+                }
                 if (item.OutboundTag == Global.DirectTag)
                 {
                     if (normalizedDomain.StartsWith(Global.GeoSitePrefix) || normalizedDomain.StartsWith("ext:"))
@@ -233,6 +239,9 @@ public partial class CoreConfigV2rayService
         dnsItem.servers ??= [];
 
         var directDnsTagIndex = 1;
+
+        foreach (var (reference, domains) in pinnedDomains)
+            AddDnsServers(remoteDNSAddress, domains, viaNode: reference);
 
         if (_config.GuiItem.ProxyStunTraffic)
         {
@@ -315,15 +324,41 @@ public partial class CoreConfigV2rayService
             return dnsServer;
         }
 
-        void AddDnsServers(List<string> dnsAddresses, List<string> domains, bool isDirectDns = false, List<string>? expectedIPs = null)
+        void AddDnsServers(List<string> dnsAddresses, List<string> domains, bool isDirectDns = false,
+            List<string>? expectedIPs = null, string? viaNode = null)
         {
             if (domains.Count <= 0)
             {
                 return;
             }
+            string? pinnedTag = null;
+            if (viaNode != null)
+            {
+                var outbound = GenRoutingUserRuleOutbound(viaNode);
+                pinnedTag = WebsiteRoutingPolicy.DnsTag(outbound);
+                var route = new RulesItem4Ray
+                {
+                    type = "field", inboundTag = [pinnedTag], outboundTag = outbound
+                };
+                if (_coreConfig.routing.balancers?.Any(b => b.tag == outbound + Global.BalancerTagSuffix) == true)
+                {
+                    route.outboundTag = null;
+                    route.balancerTag = outbound + Global.BalancerTagSuffix;
+                }
+                // DNS connections must precede the ordinary traffic catch-all.
+                AddDnsRoute(route);
+            }
             foreach (var dnsAddress in dnsAddresses)
             {
-                var dnsServer = CreateDnsServer(dnsAddress, domains, expectedIPs);
+                var routedAddress = viaNode == null ? dnsAddress
+                    : dnsAddress.Replace("https+local://", "https://", StringComparison.OrdinalIgnoreCase)
+                        .Replace("tcp+local://", "tcp://", StringComparison.OrdinalIgnoreCase);
+                var dnsServer = CreateDnsServer(routedAddress, domains, expectedIPs);
+                if (pinnedTag != null)
+                {
+                    dnsServer.tag = pinnedTag;
+                    dnsServer.finalQuery = true;
+                }
                 if (isDirectDns)
                 {
                     dnsServer.tag = $"{Global.DirectDnsTag}-{directDnsTagIndex++}";
@@ -333,6 +368,14 @@ public partial class CoreConfigV2rayService
                 dnsItem.servers.Add(dnsServerNode);
             }
         }
+    }
+
+    private void AddDnsRoute(RulesItem4Ray rule)
+    {
+        // Keep dedicated inbound protection first; DNS tags cannot match those inbounds.
+        // Place DNS routing ahead of ordinary website/process/default rules that could capture a DNS connection.
+        var index = _coreConfig.routing.rules.FindIndex(r => r.inboundTag is not { Count: > 0 });
+        _coreConfig.routing.rules.Insert(index < 0 ? _coreConfig.routing.rules.Count : index, rule);
     }
 
     private void FillDnsHosts(Dns4Ray dnsItem)

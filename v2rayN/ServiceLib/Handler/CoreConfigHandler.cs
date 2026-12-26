@@ -103,7 +103,7 @@ public static class CoreConfigHandler
         {
             CoreType = coreType
         };
-        var builderResult = await CoreConfigContextBuilder.Build(config, dummyNode);
+        var builderResult = await CoreConfigContextBuilder.Build(config, dummyNode, includeRoutingNodes: false);
         var context = builderResult.Context;
         foreach (var testItem in selecteds)
         {
@@ -117,6 +117,8 @@ public static class CoreConfigHandler
         }
         if (context.NowhereBridges.Count > 0)
             return new RetResult { Msg = "Nowhere experimental nodes do not support background speed tests yet." };
+        if (context.XrayRoutingBridges.Count > 0)
+            return new RetResult { Msg = "Background speed tests cannot use active Xray routing bridges." };
         if (coreType == ECoreType.sing_box)
         {
             result = new CoreConfigSingboxService(context).GenerateClientSpeedtestConfig(selecteds);
@@ -138,6 +140,8 @@ public static class CoreConfigHandler
         var result = new RetResult();
         if (context.NowhereBridges.Count > 0)
             return new RetResult { Msg = "Nowhere experimental nodes do not support background speed tests yet." };
+        if (context.XrayRoutingBridges.Count > 0)
+            return new RetResult { Msg = "Background speed tests cannot use active Xray routing bridges." };
         var initPort = AppManager.Instance.GetLocalPort(EInboundProtocol.speedtest);
         var port = Utils.GetFreePort(initPort + testItem.QueueNum);
         testItem.Port = port;

@@ -175,9 +175,12 @@
                         </Grid.RowDefinitions>
                         <Grid x:Name="DashboardHeaderGrid" Margin="0,0,0,6">
                             <TextBlock FontFamily="Segoe UI Variable Display" FontSize="27" FontWeight="Bold" VerticalAlignment="Center" Text="仪表盘" />
-                            <Border x:Name="HeaderStatusPanel" Width="42" Height="42" CornerRadius="21" HorizontalAlignment="Right" Background="{ThemeResource StatusSurfaceBrush}" ToolTipService.ToolTip="内核运行状态">
-                                <FontIcon x:Name="HeaderStateGlyph" Glyph="&#xE73E;" FontSize="20" Foreground="{ThemeResource StatusForegroundBrush}" />
-                            </Border>
+                            <Button x:Name="RestartCoreButton" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalAlignment="Right" Background="{ThemeResource StatusSurfaceBrush}" BorderThickness="0" Click="RestartCore_Click" ToolTipService.ToolTip="重启服务" AutomationProperties.Name="重启服务">
+                                <Grid>
+                                    <FontIcon x:Name="HeaderStateGlyph" Glyph="&#xE72C;" FontSize="18" Foreground="{ThemeResource StatusForegroundBrush}" />
+                                    <ProgressRing x:Name="RestartCoreProgress" Width="20" Height="20" IsActive="False" Foreground="{ThemeResource StatusForegroundBrush}" />
+                                </Grid>
+                            </Button>
                         </Grid>
                         <Grid x:Name="MetricGrid" Grid.Row="1" ColumnSpacing="14" RowSpacing="14">
                             <Grid.RowDefinitions>
@@ -367,7 +370,11 @@
                                         <TextBlock x:Name="NodeLatencyText" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="13" Foreground="{ThemeResource MutedTextBrush}" Text="未测试" Margin="0,0,22,0" ToolTipService.ToolTip="当前节点真实延迟" />
                                         <ProgressRing x:Name="OutboundIpProgress" Width="16" Height="16" HorizontalAlignment="Right" IsActive="False" />
                                     </Grid>
-                                    <TextBlock x:Name="OutboundIpText" Grid.Row="1" FontFamily="Segoe UI Variable Display" FontSize="24" FontWeight="SemiBold" Text="--" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+                                    <Grid Grid.Row="1" ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="OutboundIpText" FontFamily="Segoe UI Variable Display" FontSize="24" FontWeight="SemiBold" Text="--" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+                                        <controls:IpQualityLabel x:Name="OutboundIpQuality" Grid.Column="1" VerticalAlignment="Center" />
+                                    </Grid>
                                     <Grid Grid.Row="2" ColumnSpacing="8" VerticalAlignment="Top">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                         <controls:CountryFlag x:Name="OutboundCountryFlag" VerticalAlignment="Center" />
@@ -640,26 +647,37 @@
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="42" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <Grid Padding="14,0" Background="{ThemeResource AccentSoftBrush}" ColumnSpacing="12">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition Width="1.7*" /><ColumnDefinition Width="1.5*" /><ColumnDefinition Width="70" /><ColumnDefinition Width="110" /><ColumnDefinition Width="100" /><ColumnDefinition Width="1.2*" /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
-                                <TextBlock VerticalAlignment="Center" Text="类型" /><TextBlock Grid.Column="1" VerticalAlignment="Center" Text="备注" /><TextBlock Grid.Column="2" VerticalAlignment="Center" Text="地址" /><TextBlock Grid.Column="3" VerticalAlignment="Center" Text="端口" /><TextBlock Grid.Column="4" VerticalAlignment="Center" Text="传输" /><TextBlock Grid.Column="5" VerticalAlignment="Center" Text="TLS" /><TextBlock Grid.Column="6" VerticalAlignment="Center" Text="订阅" /><TextBlock Grid.Column="7" VerticalAlignment="Center" Text="延迟" />
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition Width="1.7*" /><ColumnDefinition Width="1.5*" /><ColumnDefinition Width="70" /><ColumnDefinition Width="110" /><ColumnDefinition Width="100" /><ColumnDefinition Width="1.2*" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
+                                <TextBlock VerticalAlignment="Center" Text="类型" /><TextBlock Grid.Column="1" VerticalAlignment="Center" Text="备注" /><TextBlock Grid.Column="2" VerticalAlignment="Center" Text="地址" /><TextBlock Grid.Column="3" VerticalAlignment="Center" Text="端口" /><TextBlock Grid.Column="4" VerticalAlignment="Center" Text="传输" /><TextBlock Grid.Column="5" VerticalAlignment="Center" Text="TLS" /><TextBlock Grid.Column="6" VerticalAlignment="Center" Text="订阅" /><TextBlock Grid.Column="7" VerticalAlignment="Center" HorizontalAlignment="Right" Text="延迟" />
                             </Grid>
                             <ListView x:Name="ProfilesList" Grid.Row="1" IsItemClickEnabled="True" ItemClick="ProfilesList_ItemClick" DoubleTapped="ProfilesList_DoubleTapped" KeyDown="ProfilesList_KeyDown" SelectionChanged="ProfilesList_SelectionChanged" SelectionMode="Extended" ContextRequested="ProfilesList_ContextRequested" ContextCanceled="ProfilesList_ContextCanceled">
                                 <ListView.ItemContainerStyle>
                                     <Style TargetType="ListViewItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0" />
+                                        <Setter Property="MinHeight" Value="0" />
                                     </Style>
                                 </ListView.ItemContainerStyle>
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid MinHeight="42" Padding="10,0" ColumnSpacing="12" Background="Transparent">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition Width="1.7*" /><ColumnDefinition Width="1.5*" /><ColumnDefinition Width="70" /><ColumnDefinition Width="110" /><ColumnDefinition Width="100" /><ColumnDefinition Width="1.2*" /><ColumnDefinition Width="80" /></Grid.ColumnDefinitions>
+                                        <Grid MinHeight="64" Padding="14,6" ColumnSpacing="12" Background="Transparent">
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition Width="1.7*" /><ColumnDefinition Width="1.5*" /><ColumnDefinition Width="70" /><ColumnDefinition Width="110" /><ColumnDefinition Width="100" /><ColumnDefinition Width="1.2*" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
                                             <TextBlock VerticalAlignment="Center" Text="{Binding ConfigType}" />
                                             <Grid Grid.Column="1" ColumnSpacing="5">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                                 <TextBlock VerticalAlignment="Center" Foreground="{StaticResource BrandBrush}" FontSize="12" FontWeight="SemiBold" Text="{Binding ActiveLabel}" ToolTipService.ToolTip="主节点" />
                                                 <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="{Binding Remarks}" TextTrimming="CharacterEllipsis" />
                                             </Grid>
-                                            <TextBlock Grid.Column="2" VerticalAlignment="Center" FontFamily="Cascadia Mono" Text="{Binding Address}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding Port}" /><TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding Network}" /><TextBlock Grid.Column="5" VerticalAlignment="Center" Text="{Binding StreamSecurity}" /><TextBlock Grid.Column="6" VerticalAlignment="Center" Text="{Binding SubRemarks}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="7" VerticalAlignment="Center" Text="{Binding DelayVal}" />
+                                            <TextBlock Grid.Column="2" VerticalAlignment="Center" FontFamily="Cascadia Mono" Text="{Binding Address}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding Port}" /><TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding Network}" /><TextBlock Grid.Column="5" VerticalAlignment="Center" Text="{Binding StreamSecurity}" /><TextBlock Grid.Column="6" VerticalAlignment="Center" Text="{Binding SubRemarks}" TextTrimming="CharacterEllipsis" /><TextBlock Grid.Column="7" VerticalAlignment="Center" HorizontalAlignment="Right" Text="{Binding DelayVal}" />
+                                            <Grid Grid.Row="1" Grid.ColumnSpan="8" Margin="0,6,0,0" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="110" /><ColumnDefinition Width="1.7*" /><ColumnDefinition Width="1.5*" /><ColumnDefinition Width="70" /><ColumnDefinition Width="110" /><ColumnDefinition Width="100" /><ColumnDefinition Width="1.2*" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
+                                                <TextBlock Grid.ColumnSpan="7" FontSize="12" Foreground="{ThemeResource MutedTextBrush}" TextTrimming="CharacterEllipsis">
+                                                    <Run Text="已用流量 ↑ " /><Run Text="{Binding TotalUp, TargetNullValue='0 B', FallbackValue='0 B'}" /><Run Text="  ↓ " /><Run Text="{Binding TotalDown, TargetNullValue='0 B', FallbackValue='0 B'}" />
+                                                </TextBlock>
+                                                <controls:IpQualityLabel Grid.Column="7" Result="{Binding IpQuality}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                            </Grid>
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

@@ -32,6 +32,11 @@ public class SubEditViewModel : MyReactiveObject
         var url = SelectedSource.Url;
         if (url.IsNotEmpty())
         {
+            if (ClipboardSubscriptionImport.GetValidationError(url) is { } invalidSubscription)
+            {
+                NoticeManager.Instance.SendMessageAndEnqueue(invalidSubscription);
+                return;
+            }
             var uri = Utils.TryUri(url);
             if (uri == null)
             {

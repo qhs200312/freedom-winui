@@ -126,21 +126,23 @@ public class Global
         $@"^(?!.*(?:{PolicyGroupExcludeKeywords})).*(?:日本|\\b[Jj][Pp]\\b|🇯🇵|[Jj]apan).*$",
     ];
 
-    public static readonly List<string> IEProxyProtocols =
-    [
-        "{ip}:{http_port}",
-        "socks={ip}:{socks_port}",
-        "http={ip}:{http_port};https={ip}:{http_port};ftp={ip}:{http_port};socks={ip}:{socks_port}",
-        "http=http://{ip}:{http_port};https=http://{ip}:{http_port}",
-        ""
-    ];
-
     public static readonly List<string> SubConvertUrls =
     [
         @"https://sub.xeton.dev/sub?url={0}",
         @"https://api.dler.io/sub?url={0}",
         @"http://127.0.0.1:25500/sub?url={0}",
         ""
+    ];
+
+    // Domestic GitHub acceleration mirrors. Empty entry means direct connection.
+    public static readonly List<string> GithubMirrors =
+    [
+        "",
+        @"https://gh-proxy.com/",
+        @"https://ghproxy.com/",
+        @"https://mirror.ghproxy.com/",
+        @"https://ghfast.top/",
+        @"https://github.moeyy.xyz/"
     ];
 
     public static readonly List<string> SubConvertConfig =

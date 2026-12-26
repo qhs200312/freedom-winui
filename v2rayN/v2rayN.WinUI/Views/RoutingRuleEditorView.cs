@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
 using ServiceLib;
+using ServiceLib.Models.Dto;
 using ServiceLib.ViewModels;
 
 namespace v2rayN.WinUI.Views;
@@ -11,6 +12,8 @@ public sealed class RoutingRuleEditorView : UserControl
 {
     private readonly RoutingRuleSettingViewModel _viewModel;
     private readonly ListView _rulesList;
+    private CollectionViewSource? _groupedView;
+    private bool _groupingEnabled;
 
     public RoutingRuleEditorView(RoutingRuleSettingViewModel viewModel)
     {
@@ -20,6 +23,7 @@ public sealed class RoutingRuleEditorView : UserControl
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         if (!viewModel.IndependentRules)
@@ -27,25 +31,131 @@ public sealed class RoutingRuleEditorView : UserControl
             root.Children.Add(BuildRoutingInfo());
         }
 
+        var barRow = new Grid { ColumnSpacing = 8 };
+        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var commandBar = BuildCommandBar();
-        Grid.SetRow(commandBar, 1);
-        root.Children.Add(commandBar);
+        barRow.Children.Add(commandBar);
+        var groupCombo = new ComboBox
+        {
+            ItemsSource = new[] { "不分组", "按订阅分组" },
+            SelectedIndex = 0,
+            Width = 140,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(groupCombo, "规则分组方式");
+        ToolTipService.SetToolTip(groupCombo, "按规则出口所属的订阅分组显示");
+        groupCombo.SelectionChanged += (_, _) => ApplyGrouping(groupCombo.SelectedIndex == 1);
+        Grid.SetColumn(groupCombo, 1);
+        barRow.Children.Add(groupCombo);
+        Grid.SetRow(barRow, 1);
+        root.Children.Add(barRow);
+
+        var importState = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 4) };
+        var progress = new ProgressRing { Width = 20, Height = 20 };
+        progress.SetBinding(ProgressRing.IsActiveProperty, Bind(viewModel, nameof(viewModel.IsImporting), BindingMode.OneWay));
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 850 };
+        status.SetBinding(TextBlock.TextProperty, Bind(viewModel, nameof(viewModel.ImportStatus), BindingMode.OneWay));
+        importState.Children.Add(progress);
+        importState.Children.Add(status);
+        Grid.SetRow(importState, 2);
+        root.Children.Add(importState);
 
         _rulesList = new ListView
         {
             SelectionMode = ListViewSelectionMode.Extended,
             IsItemClickEnabled = true,
-            DisplayMemberPath = "DisplayName",
+            ItemsSource = viewModel.RulesItems,
+            ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                    <Grid Padding="14,10" ColumnSpacing="12" Background="Transparent">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding DisplayTarget}" TextWrapping="Wrap"
+                                   MaxLines="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <Border Grid.Column="1" CornerRadius="10" Padding="10,4" MaxWidth="280"
+                                Background="{ThemeResource InsetBrush}" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding OutboundDisplayName}" FontSize="12"
+                                       Foreground="{ThemeResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                        </Border>
+                    </Grid>
+                </DataTemplate>
+                """),
+            ItemContainerStyle = new Style
+            {
+                TargetType = typeof(ListViewItem),
+                Setters =
+                {
+                    new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+                    new Setter(Control.PaddingProperty, new Thickness(0)),
+                    new Setter(FrameworkElement.MarginProperty, new Thickness(0)),
+                    new Setter(FrameworkElement.MinHeightProperty, 0d)
+                }
+            },
             Margin = new Thickness(0, 4, 0, 0)
         };
-        _rulesList.SetBinding(ItemsControl.ItemsSourceProperty, Bind(viewModel, nameof(viewModel.RulesItems), BindingMode.OneWay));
         _rulesList.SetBinding(ListView.SelectedItemProperty, Bind(viewModel, nameof(viewModel.SelectedSource), BindingMode.TwoWay));
-        _rulesList.SelectionChanged += (_, _) => _viewModel.SelectedSources = _rulesList.SelectedItems.Cast<ServiceLib.Models.Dto.RulesItemModel>().ToList();
+        _rulesList.SelectionChanged += (_, _) => _viewModel.SelectedSources = _rulesList.SelectedItems.Cast<RulesItemModel>().ToList();
         _rulesList.DoubleTapped += async (_, _) => await _viewModel.RuleEditAsync(false);
-        Grid.SetRow(_rulesList, 2);
+        viewModel.RulesItems.CollectionChanged += (_, _) =>
+        {
+            if (_groupingEnabled) RebuildGroups();
+        };
+        Grid.SetRow(_rulesList, 3);
         root.Children.Add(_rulesList);
 
         Content = root;
+    }
+
+    private void ApplyGrouping(bool grouped)
+    {
+        _groupingEnabled = grouped;
+        if (grouped)
+        {
+            if (_rulesList.GroupStyle.Count == 0)
+            {
+                _rulesList.GroupStyle.Add(new GroupStyle
+                {
+                    HeaderTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
+                        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                            <Grid Padding="14,8" Margin="0,4,0,2" CornerRadius="6" Background="{ThemeResource AccentSoftBrush}">
+                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" />
+                            </Grid>
+                        </DataTemplate>
+                        """)
+                });
+            }
+            RebuildGroups();
+        }
+        else
+        {
+            _rulesList.GroupStyle.Clear();
+            _rulesList.ItemsSource = _viewModel.RulesItems;
+        }
+    }
+
+    private void RebuildGroups()
+    {
+        // WinUI 3 has no GroupDescriptions; feed pre-grouped data via IsSourceGrouped + ItemsPath.
+        var groups = _viewModel.RulesItems
+            .GroupBy(rule => rule.GroupName)
+            .Select(group => new RuleGroup { Name = group.Key, Items = group.ToList() })
+            .ToList();
+        _groupedView ??= new CollectionViewSource
+        {
+            IsSourceGrouped = true,
+            ItemsPath = new PropertyPath(nameof(RuleGroup.Items))
+        };
+        _groupedView.Source = groups;
+        _rulesList.ItemsSource = _groupedView.View;
+    }
+
+    private sealed class RuleGroup
+    {
+        public string Name { get; set; } = string.Empty;
+        public List<RulesItemModel> Items { get; set; } = [];
     }
 
     private Expander BuildRoutingInfo()
@@ -100,10 +210,7 @@ public sealed class RoutingRuleEditorView : UserControl
         bar.SecondaryCommands.Add(Command("新增高级规则", Symbol.Add, _viewModel.RuleAddCmd));
         bar.SecondaryCommands.Add(Command("从文件导入", Symbol.Download, _viewModel.ImportRulesFromFileCmd));
         bar.SecondaryCommands.Add(Command("从剪贴板导入", Symbol.Paste, _viewModel.ImportRulesFromClipboardCmd));
-        if (!_viewModel.IndependentRules)
-        {
-            bar.SecondaryCommands.Add(Command("从订阅地址导入", Symbol.World, _viewModel.ImportRulesFromUrlCmd));
-        }
+        bar.SecondaryCommands.Add(Command("从链接导入", Symbol.World, _viewModel.ImportRulesFromUrlCmd));
         bar.SecondaryCommands.Add(Command("导出选中", Symbol.Share, _viewModel.RuleExportSelectedCmd));
         bar.SecondaryCommands.Add(Command("移到顶部", Symbol.Up, _viewModel.MoveTopCmd));
         bar.SecondaryCommands.Add(Command("上移", Symbol.Up, _viewModel.MoveUpCmd));

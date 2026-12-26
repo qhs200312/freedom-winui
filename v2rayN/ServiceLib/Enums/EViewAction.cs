@@ -36,4 +36,6 @@ public enum EViewAction
     ChooseRoutingApplication,
     RoutingDefaultNodeWindow,
     RoutingWebsiteRuleWindow,
+    RoutingImportOptions,
+    RoutingImportUrl,
 }

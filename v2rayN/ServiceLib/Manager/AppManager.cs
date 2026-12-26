@@ -136,6 +136,7 @@ public sealed class AppManager
             StatisticsManager.Instance.Close();
 
             Logging.SaveLog("AppExitAsync End");
+            Logging.Flush();
         }
         catch { }
         finally

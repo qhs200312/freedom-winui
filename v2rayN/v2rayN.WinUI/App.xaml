@@ -1,7 +1,8 @@
 <Application
     x:Class="v2rayN.WinUI.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:v2rayN.WinUI.Views">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
@@ -18,6 +19,16 @@
                     <SolidColorBrush x:Key="HeroWashBrush" Color="#E3EBFF" />
                     <SolidColorBrush x:Key="StatusSurfaceBrush" Color="#AEF5B4" />
                     <SolidColorBrush x:Key="StatusForegroundBrush" Color="#125B2A" />
+                    <SolidColorBrush x:Key="StateUpBrush" Color="#1B9E77" />
+                    <SolidColorBrush x:Key="StateAvailableBrush" Color="#B7791F" />
+                    <SolidColorBrush x:Key="StateBusyBrush" Color="#007FFF" />
+                    <SolidColorBrush x:Key="StateFailedBrush" Color="#C0392B" />
+                    <SolidColorBrush x:Key="StateIdleBrush" Color="#C9C5CE" />
+                    <SolidColorBrush x:Key="StateUpTagBrush" Color="#1F1B9E77" />
+                    <SolidColorBrush x:Key="StateAvailableTagBrush" Color="#1FB7791F" />
+                    <SolidColorBrush x:Key="StateBusyTagBrush" Color="#14007FFF" />
+                    <SolidColorBrush x:Key="StateFailedTagBrush" Color="#1FC0392B" />
+                    <SolidColorBrush x:Key="StateIdleTagBrush" Color="#146D6B76" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="AppBackgroundBrush" Color="#101719" />
@@ -29,6 +40,16 @@
                     <SolidColorBrush x:Key="HeroWashBrush" Color="#1E355B" />
                     <SolidColorBrush x:Key="StatusSurfaceBrush" Color="#224B34" />
                     <SolidColorBrush x:Key="StatusForegroundBrush" Color="#AEF5B4" />
+                    <SolidColorBrush x:Key="StateUpBrush" Color="#4FC79A" />
+                    <SolidColorBrush x:Key="StateAvailableBrush" Color="#E0A458" />
+                    <SolidColorBrush x:Key="StateBusyBrush" Color="#3FA9E8" />
+                    <SolidColorBrush x:Key="StateFailedBrush" Color="#F08A7E" />
+                    <SolidColorBrush x:Key="StateIdleBrush" Color="#5A6E75" />
+                    <SolidColorBrush x:Key="StateUpTagBrush" Color="#264FC79A" />
+                    <SolidColorBrush x:Key="StateAvailableTagBrush" Color="#26E0A458" />
+                    <SolidColorBrush x:Key="StateBusyTagBrush" Color="#263FA9E8" />
+                    <SolidColorBrush x:Key="StateFailedTagBrush" Color="#26F08A7E" />
+                    <SolidColorBrush x:Key="StateIdleTagBrush" Color="#269CB0B7" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <SolidColorBrush x:Key="BrandBrush" Color="#007FFF" />
@@ -38,6 +59,32 @@
             <SolidColorBrush x:Key="WarningBrush" Color="#CF7D17" />
             <SolidColorBrush x:Key="UploadChartBrush" Color="#89BDF8" />
             <SolidColorBrush x:Key="DownloadChartBrush" Color="#007FFF" />
+
+            <local:EnabledStateTextConverter x:Key="EnabledStateTextConverter" />
+            <local:SubscriptionUpdateTimeConverter x:Key="SubscriptionUpdateTimeConverter" />
+            <local:InitialLetterConverter x:Key="InitialLetterConverter" />
+            <local:StatusKindBrushConverter x:Key="StatusKindBrushConverter" />
+            <DataTemplate x:Key="SubscriptionItemTemplate">
+                <Grid Padding="14,12" ColumnSpacing="12" Background="Transparent">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="36" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Border Width="36" Height="36" CornerRadius="10" Background="{ThemeResource AccentSoftBrush}" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE774;" FontSize="16" Foreground="{ThemeResource BrandBrush}" />
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Remarks}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Url}" FontSize="12" Foreground="{ThemeResource MutedTextBrush}" TextTrimming="CharacterEllipsis"
+                                   IsTextSelectionEnabled="True" ToolTipService.ToolTip="{Binding Url}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <TextBlock Text="{Binding Enabled, Converter={StaticResource EnabledStateTextConverter}}" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                        <TextBlock Text="{Binding UpdateTime, Converter={StaticResource SubscriptionUpdateTimeConverter}}" FontSize="12" Foreground="{ThemeResource MutedTextBrush}" HorizontalAlignment="Right" />
+                    </StackPanel>
+                </Grid>
+            </DataTemplate>
 
             <Style x:Key="OutboundModeButtonStyle" TargetType="RadioButton">
                 <Setter Property="MinWidth" Value="0" />
@@ -123,6 +170,28 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource PanelStrokeBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="6" />
+            </Style>
+            <Style x:Key="StateRailStyle" TargetType="Border">
+                <Setter Property="Width" Value="4" />
+                <Setter Property="CornerRadius" Value="2" />
+            </Style>
+            <Style x:Key="StateTagStyle" TargetType="Border">
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="8,3" />
+            </Style>
+            <Style x:Key="StateTagTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="SettingsSectionExpanderStyle" TargetType="Expander">
+                <Setter Property="Background" Value="{ThemeResource PanelBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource PanelStrokeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="16,12,16,16" />
+                <Setter Property="Margin" Value="0,0,0,4" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             </Style>
             <Style x:Key="MetricValueStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="Segoe UI Variable Display" />

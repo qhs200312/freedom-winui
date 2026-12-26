@@ -74,6 +74,21 @@ public partial class CoreConfigV2rayService(CoreConfigContext context)
                 _coreConfig.routing.rules.Add(finalRule);
             }
 
+            if (context.OutboundIpPort is int outboundIpPort)
+            {
+                var tag = nameof(EInboundProtocol.outboundIp);
+                _coreConfig.inbounds.Add(new()
+                {
+                    tag = tag, protocol = nameof(EInboundProtocol.socks), listen = Global.Loopback, port = outboundIpPort,
+                    settings = new() { auth = "noauth", udp = false }
+                });
+                var outboundIpRule = BuildFinalRule();
+                outboundIpRule.inboundTag = [tag];
+                outboundIpRule.ip = null;
+                outboundIpRule.network = "tcp";
+                _coreConfig.routing.rules.Insert(0, outboundIpRule);
+            }
+
             ret.Msg = string.Format(ResUI.SuccessfulConfiguration, "");
             ret.Success = true;
             ret.Data = ApplyFullConfigTemplate();

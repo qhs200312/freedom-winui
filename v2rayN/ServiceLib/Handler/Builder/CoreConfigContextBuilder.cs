@@ -31,7 +31,7 @@ public class CoreConfigContextBuilder
     ///     Builds a <see cref="CoreConfigContext" /> for the given node, resolves its proxy map,
     ///     and processes outbound nodes referenced by routing rules.
     /// </summary>
-    public static async Task<CoreConfigContextBuilderResult> Build(Config config, ProfileItem node)
+    public static async Task<CoreConfigContextBuilderResult> Build(Config config, ProfileItem node, bool includeRoutingNodes = true)
     {
         var runCoreType = AppManager.Instance.GetCoreType(node, node.ConfigType);
         var coreType = runCoreType == ECoreType.sing_box ? ECoreType.sing_box : ECoreType.Xray;
@@ -58,7 +58,7 @@ public class CoreConfigContextBuilder
         }
         context = context with { Node = actNode };
         validatorResult.Warnings.AddRange(nodeValidatorResult.Warnings);
-        if (context.RoutingRules.Count > 0)
+        if (includeRoutingNodes && context.RoutingRules.Count > 0)
         {
             var rules = context.RoutingRules;
             foreach (var ruleItem in rules.Where(ruleItem =>
@@ -86,7 +86,7 @@ public class CoreConfigContextBuilder
                     continue;
                 }
 
-                var (actRuleNode, ruleNodeValidatorResult) = await ResolveNodeAsync(context, ruleOutboundNode, false);
+                var (actRuleNode, ruleNodeValidatorResult) = await ResolveNodeAsync(context, ruleOutboundNode, false, true);
                 validatorResult.Warnings.AddRange(ruleNodeValidatorResult.Warnings.Select(w =>
                     string.Format(ResUI.MsgRoutingRuleOutboundNodeWarning, ruleItem.Remarks, ruleItem.OutboundTag, w)));
                 if (!ruleNodeValidatorResult.Success)
@@ -328,7 +328,8 @@ public class CoreConfigContextBuilder
     /// </summary>
     public static async Task<(ProfileItem, NodeValidatorResult)> ResolveNodeAsync(CoreConfigContext context,
         ProfileItem node,
-        bool includeSubChain = true)
+        bool includeSubChain = true,
+        bool isRoutingNode = false)
     {
         if (node.IndexId.IsNullOrEmpty())
         {
@@ -341,20 +342,20 @@ public class CoreConfigContextBuilder
             if (virtualChainNode != null)
             {
                 context.AllProxiesMap[virtualChainNode.IndexId] = virtualChainNode;
-                var (resolvedNode, resolvedResult) = await ResolveNodeAsync(context, virtualChainNode, false);
+                var (resolvedNode, resolvedResult) = await ResolveNodeAsync(context, virtualChainNode, false, isRoutingNode);
                 resolvedResult.Warnings.InsertRange(0, chainValidatorResult.Warnings);
                 return (resolvedNode, resolvedResult);
             }
             // Chain not built but warnings may still exist (e.g. missing profiles)
             if (chainValidatorResult.Warnings.Count > 0)
             {
-                var fillResult = await RegisterNodeAsync(context, node);
+                var fillResult = await RegisterNodeAsync(context, node, isRoutingNode);
                 fillResult.Warnings.InsertRange(0, chainValidatorResult.Warnings);
                 return (context.AllProxiesMap.GetValueOrDefault(node.IndexId, node), fillResult);
             }
         }
 
-        var registerResult = await RegisterNodeAsync(context, node);
+        var registerResult = await RegisterNodeAsync(context, node, isRoutingNode);
         return (context.AllProxiesMap.GetValueOrDefault(node.IndexId, node), registerResult);
     }
 
@@ -427,27 +428,29 @@ public class CoreConfigContextBuilder
     ///     Dispatches registration to either <see cref="RegisterGroupNodeAsync" /> or
     ///     <see cref="RegisterSingleNodeAsync" /> based on the node's config type.
     /// </summary>
-    private static async Task<NodeValidatorResult> RegisterNodeAsync(CoreConfigContext context, ProfileItem node)
+    private static async Task<NodeValidatorResult> RegisterNodeAsync(CoreConfigContext context, ProfileItem node, bool isRoutingNode)
     {
         if (node.ConfigType.IsGroupType())
         {
-            return await RegisterGroupNodeAsync(context, node);
+            return await RegisterGroupNodeAsync(context, node, isRoutingNode);
         }
-        return RegisterSingleNodeAsync(context, node);
+        return RegisterSingleNodeAsync(context, node, isRoutingNode);
     }
 
     /// <summary>
     ///     Validates a single (non-group) node and, on success, adds it to the proxy map
     ///     and records any domain addresses that should bypass the proxy.
     /// </summary>
-    private static NodeValidatorResult RegisterSingleNodeAsync(CoreConfigContext context, ProfileItem node)
+    private static NodeValidatorResult RegisterSingleNodeAsync(CoreConfigContext context, ProfileItem node, bool isRoutingNode)
     {
         if (node.ConfigType.IsGroupType())
         {
             return NodeValidatorResult.Empty();
         }
 
-        var nodeValidatorResult = NodeValidator.Validate(node, context.RunCoreType);
+        var useXrayBridge = isRoutingNode && XrayRoutingBridge.IsRequired(context, node)
+            && node.IndexId != context.Node.IndexId;
+        var nodeValidatorResult = NodeValidator.Validate(node, useXrayBridge ? ECoreType.Xray : context.RunCoreType);
         var msgs = new List<string>([.. nodeValidatorResult.Errors, .. nodeValidatorResult.Warnings]);
         if (msgs.Count > 0)
         {
@@ -458,7 +461,21 @@ public class CoreConfigContextBuilder
             return nodeValidatorResult;
         }
 
-        if (node.ConfigType == EConfigType.Nowhere)
+        if (useXrayBridge)
+        {
+            if (context.FullConfigTemplate is { Enabled: true })
+            {
+                nodeValidatorResult.Errors.Add("Xray routing bridges do not support a full configuration template.");
+                return nodeValidatorResult;
+            }
+            if (!context.XrayRoutingBridges.TryGetValue(node.IndexId, out var bridge))
+            {
+                bridge = XrayRoutingBridge.Create(node, context);
+                context.XrayRoutingBridges[node.IndexId] = bridge;
+            }
+            context.AllProxiesMap[node.IndexId] = bridge.SocksNode;
+        }
+        else if (node.ConfigType == EConfigType.Nowhere)
         {
             if (context.FullConfigTemplate is { Enabled: true })
             {
@@ -467,7 +484,8 @@ public class CoreConfigContextBuilder
             }
             if (!context.NowhereBridges.TryGetValue(node.IndexId, out var bridge))
             {
-                bridge = NowhereBridge.Create(node, context.NowhereBridges.Values.Select(value => value.SocksNode.Port),
+                bridge = NowhereBridge.Create(node, context.NowhereBridges.Values.Select(value => value.SocksNode.Port)
+                        .Concat(context.XrayRoutingBridges.Values.Select(value => value.SocksNode.Port)),
                     context.AppConfig.Inbound.FirstOrDefault()?.LocalPort ?? 10808);
                 bridge.SocksNode.CoreType = context.RunCoreType;
                 context.NowhereBridges[node.IndexId] = bridge;
@@ -522,7 +540,7 @@ public class CoreConfigContextBuilder
     ///     and delegates to <see cref="TraverseGroupNodeAsync" />.
     /// </summary>
     private static async Task<NodeValidatorResult> RegisterGroupNodeAsync(CoreConfigContext context,
-        ProfileItem node)
+        ProfileItem node, bool isRoutingNode)
     {
         if (!node.ConfigType.IsGroupType())
         {
@@ -531,7 +549,7 @@ public class CoreConfigContextBuilder
 
         HashSet<string> ancestors = [node.IndexId];
         HashSet<string> globalVisited = [node.IndexId];
-        return await TraverseGroupNodeAsync(context, node, globalVisited, ancestors);
+        return await TraverseGroupNodeAsync(context, node, globalVisited, ancestors, isRoutingNode);
     }
 
     /// <summary>
@@ -543,7 +561,8 @@ public class CoreConfigContextBuilder
         CoreConfigContext context,
         ProfileItem node,
         HashSet<string> globalVisitedGroup,
-        HashSet<string> ancestorsGroup)
+        HashSet<string> ancestorsGroup,
+        bool isRoutingNode)
     {
         var (groupChildList, _) = await GroupProfileManager.GetChildProfileItems(node);
         List<string> childIndexIdList = [];
@@ -565,7 +584,7 @@ public class CoreConfigContextBuilder
 
             if (!childNode.ConfigType.IsGroupType())
             {
-                var childNodeResult = RegisterSingleNodeAsync(context, childNode);
+                var childNodeResult = RegisterSingleNodeAsync(context, childNode, isRoutingNode);
                 childNodeValidatorResult.Warnings.AddRange(childNodeResult.Warnings.Select(w =>
                     string.Format(ResUI.MsgGroupChildNodeWarning, node.Remarks, childNode.Remarks, w)));
                 childNodeValidatorResult.Errors.AddRange(childNodeResult.Errors.Select(e =>
@@ -582,7 +601,7 @@ public class CoreConfigContextBuilder
 
             var newAncestorsGroup = new HashSet<string>(ancestorsGroup) { childNode.IndexId };
             var childGroupResult =
-                await TraverseGroupNodeAsync(context, childNode, globalVisitedGroup, newAncestorsGroup);
+                await TraverseGroupNodeAsync(context, childNode, globalVisitedGroup, newAncestorsGroup, isRoutingNode);
             childNodeValidatorResult.Warnings.AddRange(childGroupResult.Warnings.Select(w =>
                 string.Format(ResUI.MsgGroupChildGroupNodeWarning, node.Remarks, childNode.Remarks, w)));
             childNodeValidatorResult.Errors.AddRange(childGroupResult.Errors.Select(e =>

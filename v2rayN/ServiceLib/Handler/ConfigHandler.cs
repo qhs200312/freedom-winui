@@ -21,6 +21,30 @@ public static class ConfigHandler
         config.PrivacyDefaultsVersion = 2;
     }
 
+    public static void ApplyStatisticsDefaults(Config config)
+    {
+        config.GuiItem ??= new();
+        if (config.StatisticsDefaultsVersion >= 1)
+        {
+            return;
+        }
+        config.GuiItem.EnableStatistics = true;
+        config.StatisticsDefaultsVersion = 1;
+    }
+
+    public static void ApplyRuntimeLogDefaults(Config config)
+    {
+        config.CoreBasicItem ??= new();
+        config.MsgUIItem ??= new();
+        if (config.RuntimeLogDefaultsVersion >= 1) return;
+        config.CoreBasicItem.LogEnabled = true;
+        if (config.CoreBasicItem.Loglevel != "debug")
+            config.CoreBasicItem.Loglevel = "info";
+        config.MsgUIItem.AutoRefresh = true;
+        config.MsgUIItem.MainMsgFilter = string.Empty;
+        config.RuntimeLogDefaultsVersion = 1;
+    }
+
     /// <summary>
     /// Load the application configuration file
     /// If the file exists, deserialize it from JSON
@@ -47,11 +71,7 @@ public static class ConfigHandler
 
         config ??= new Config();
 
-        config.CoreBasicItem ??= new()
-        {
-            LogEnabled = false,
-            Loglevel = "warning",
-        };
+        ApplyRuntimeLogDefaults(config);
 
         if (config.Inbound == null)
         {
@@ -108,6 +128,7 @@ public static class ConfigHandler
         };
         config.GuiItem ??= new();
         ApplyPrivacyDefaults(config);
+        ApplyStatisticsDefaults(config);
         if (!Global.RootCertProviders.Contains(config.GuiItem.RootCertProvider))
         {
             config.GuiItem.RootCertProvider = Global.RootCertProviders.First();
@@ -1908,6 +1929,11 @@ public static class ConfigHandler
         {
             return -1;
         }
+        if (!isSub && ClipboardSubscriptionImport.GetValidationError(strData) is { } invalidSubscription)
+        {
+            NoticeManager.Instance.SendMessageAndEnqueue(invalidSubscription);
+            return -1;
+        }
         List<ProfileItem>? lstOriSub = null;
         ProfileItem? activeProfile = null;
         if (isSub && subid.IsNotEmpty())
@@ -2064,6 +2090,11 @@ public static class ConfigHandler
     /// <returns>0 if successful, -1 if failed</returns>
     public static async Task<int> AddSubItem(Config config, string url)
     {
+        if (ClipboardSubscriptionImport.GetValidationError(url) is { } invalidSubscription)
+        {
+            NoticeManager.Instance.SendMessageAndEnqueue(invalidSubscription);
+            return -1;
+        }
         //already exists
         var count = await SQLiteHelper.Instance.TableAsync<SubItem>().CountAsync(e => e.Url == url);
         if (count > 0)

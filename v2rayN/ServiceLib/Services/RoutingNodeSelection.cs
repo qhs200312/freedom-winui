@@ -69,6 +69,20 @@ public static class RoutingNodeSelection
 
     public static void ValidateReferences(CoreConfigContext context)
     {
+        foreach (var chain in context.AllProxiesMap.Values.Where(node => node.ConfigType == EConfigType.ProxyChain))
+        {
+            var pending = new Stack<string>(Utils.String2List(chain.GetProtocolExtra().ChildItems) ?? []);
+            var visited = new HashSet<string>();
+            while (pending.TryPop(out var id))
+            {
+                if (!visited.Add(id)) continue;
+                if (context.XrayRoutingBridges.ContainsKey(id))
+                    throw new InvalidOperationException("Xray 网站分流桥接暂不支持链式代理，请直接选择该 VLESS 节点。");
+                if (context.AllProxiesMap.TryGetValue(id, out var child) && child.ConfigType.IsGroupType())
+                    foreach (var childId in Utils.String2List(child.GetProtocolExtra().ChildItems) ?? [])
+                        pending.Push(childId);
+            }
+        }
         foreach (var rule in context.RoutingRules)
         {
             if (!rule.Enabled || rule.RuleType == ERuleType.DNS

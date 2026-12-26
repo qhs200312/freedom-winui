@@ -61,6 +61,16 @@ public partial class CoreConfigSingboxService(CoreConfigContext context)
             ApplyOutboundBindInterface();
             ApplyOutboundSendThrough();
 
+            if (context.OutboundIpPort is int outboundIpPort)
+            {
+                var tag = nameof(EInboundProtocol.outboundIp);
+                _coreConfig.inbounds.Add(new()
+                {
+                    tag = tag, type = nameof(EInboundProtocol.socks), listen = Global.Loopback, listen_port = outboundIpPort
+                });
+                _coreConfig.route.rules.Insert(0, new() { inbound = [tag], outbound = Global.ProxyTag });
+            }
+
             ret.Msg = string.Format(ResUI.SuccessfulConfiguration, "");
             ret.Success = true;
 
@@ -103,6 +113,8 @@ public partial class CoreConfigSingboxService(CoreConfigContext context)
             GenMinimizedDns();
             _coreConfig.inbounds.Clear();
             _coreConfig.outbounds.RemoveAt(0);
+            _coreConfig.route.rules.Clear();
+            _coreConfig.route.final = null;
 
             var initPort = AppManager.Instance.GetLocalPort(EInboundProtocol.speedtest);
 
@@ -224,6 +236,8 @@ public partial class CoreConfigSingboxService(CoreConfigContext context)
             GenMinimizedDns();
 
             _coreConfig.route.rules.Clear();
+            // Temporary tests must not inherit the user's direct/final routing.
+            _coreConfig.route.final = Global.ProxyTag;
             _coreConfig.inbounds.Clear();
             _coreConfig.inbounds.Add(new()
             {

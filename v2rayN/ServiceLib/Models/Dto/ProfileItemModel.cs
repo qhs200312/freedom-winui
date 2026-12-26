@@ -31,6 +31,9 @@ public class ProfileItemModel : ReactiveObject
     public string IpInfo { get; set; }
 
     [Reactive]
+    public Services.IpQuality.IpQualityResult? IpQuality { get; set; }
+
+    [Reactive]
     public string TodayUp { get; set; }
 
     [Reactive]

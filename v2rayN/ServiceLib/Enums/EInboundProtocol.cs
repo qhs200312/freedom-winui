@@ -10,5 +10,6 @@ public enum EInboundProtocol
     api2,
     mixed,
     udpInterception,
+    outboundIp,
     speedtest = 21
 }

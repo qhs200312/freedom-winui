@@ -11,6 +11,19 @@ public partial class CoreConfigSingboxService
             var privacyOutbound = GenRoutingUserRuleOutbound(RoutingNodeSelection.DefaultProxyReference(context));
             if (UdpInterceptionConfig.ShouldCreateInbound(context))
             {
+                var pinned = WebsiteRoutingPolicy.InterceptedPinnedRules(context).ToList();
+                if (pinned.Count > 0 && _config.Inbound.First().SniffingEnabled)
+                    _coreConfig.route.rules.Add(new()
+                    {
+                        inbound = [UdpInterceptionConfig.InboundTag], action = "sniff",
+                        sniffer = ["quic", "tls", "http"]
+                    });
+                foreach (var website in pinned)
+                {
+                    var scoped = JsonUtils.DeepCopy(website);
+                    scoped.InboundTag = [UdpInterceptionConfig.InboundTag];
+                    GenRoutingUserRule(scoped);
+                }
                 _coreConfig.route.rules.Add(new()
                 {
                     inbound = [UdpInterceptionConfig.InboundTag],

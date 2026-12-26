@@ -9,6 +9,8 @@ public class Config
     public string SubIndexId { get; set; }
     public int CoreDefaultsVersion { get; set; }
     public int PrivacyDefaultsVersion { get; set; }
+    public int StatisticsDefaultsVersion { get; set; }
+    public int RuntimeLogDefaultsVersion { get; set; }
 
     [JsonIgnore]
     public bool ForceRealtimeSpeed { get; set; }

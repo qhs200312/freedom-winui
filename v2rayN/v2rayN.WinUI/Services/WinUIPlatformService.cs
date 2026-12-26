@@ -184,15 +184,24 @@ public sealed class WinUIPlatformService
                     new RoutingRuleDetailsView(detailsViewModel), detailsViewModel.WebsiteOnly ? 560 : 1120);
 
             case EViewAction.ImportRulesFromFile:
-                if (_dialogs.TryPeek(out var ruleContext) && ruleContext.ViewModel is RoutingRuleSettingViewModel ruleVm &&
-                    await PickOpenFileAsync([".json"]) is { } rulesPath)
+                if (GetRoutingRuleViewModel(value) is { } ruleVm &&
+                    await PickOpenFileAsync([".json", ".yaml", ".yml"]) is { } rulesPath)
                 {
                     await ruleVm.ImportRulesFromFileAsync(rulesPath);
                 }
                 return true;
 
+            case EViewAction.RoutingImportOptions when value is RoutingRuleImportOptions importOptions:
+                var choices = importOptions.Result.IsClassical
+                    ? await ServiceLib.Services.RoutingNodeSelection.LoadChoicesAsync(importOptions.OutboundTag) : [];
+                return await ShowDialogAsync("导入分流规则", importOptions,
+                    new RoutingRuleImportView(importOptions, choices, CompleteImportDialog), 720, fitWindow: true);
+
+            case EViewAction.RoutingImportUrl when value is RoutingRuleImportSource importSource:
+                return await ShowRoutingImportUrlAsync(importSource);
+
             case EViewAction.ImportRulesFromClipboard:
-                if (_dialogs.TryPeek(out var clipboardContext) && clipboardContext.ViewModel is RoutingRuleSettingViewModel clipboardVm &&
+                if (GetRoutingRuleViewModel(value) is { } clipboardVm &&
                     GetClipboardText() is { Length: > 0 } rulesText)
                 {
                     await clipboardVm.ImportRulesFromClipboardAsync(rulesText);
@@ -221,6 +230,11 @@ public sealed class WinUIPlatformService
         }
 
         return true;
+    }
+
+    public void ClearLogHistory()
+    {
+        lock (_logLock) _logBuffer.Clear();
     }
 
     private void AppendLog(string text)
@@ -334,6 +348,53 @@ public sealed class WinUIPlatformService
         return await ShowDialogAsync("路由规则", viewModel, new RoutingRuleEditorView(viewModel), 1120);
     }
 
+    private RoutingRuleSettingViewModel? GetRoutingRuleViewModel(object? value) =>
+        value as RoutingRuleSettingViewModel
+        ?? (_dialogs.TryPeek(out var context) ? context.ViewModel as RoutingRuleSettingViewModel : null);
+
+    private void CompleteImportDialog(bool accepted)
+    {
+        if (!_dialogs.TryPeek(out var context)) return;
+        if (context.CompleteInline(accepted)) return;
+        context.Saved = accepted;
+        context.Dialog.Hide();
+    }
+
+    private Task<bool> ShowRoutingImportUrlAsync(RoutingRuleImportSource source)
+    {
+        var panel = new StackPanel { Spacing = 16, MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left };
+        var url = new TextBox
+        {
+            Header = "规则文件链接", Text = source.Url, MinWidth = 240, MaxWidth = 640,
+            PlaceholderText = "https://…/rules.yaml"
+        };
+        var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var download = new Button { Content = "读取规则" };
+        download.Click += (_, _) =>
+        {
+            try
+            {
+                source.Url = ServiceLib.Services.RoutingRuleImporter.NormalizeSourceUrl(url.Text.Trim()).AbsoluteUri;
+                CompleteImportDialog(true);
+            }
+            catch (InvalidDataException ex) { error.Text = ex.Message; }
+        };
+        var cancel = new Button { Content = "取消" };
+        cancel.Click += (_, _) => CompleteImportDialog(false);
+        buttons.Children.Add(download);
+        buttons.Children.Add(cancel);
+        panel.Children.Add(url);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "支持 JSON 和 Clash Classical YAML，也可以直接粘贴 GitHub 文件页面链接。",
+            TextWrapping = TextWrapping.Wrap
+        });
+        panel.Children.Add(error);
+        panel.Children.Add(buttons);
+        return ShowDialogAsync("从链接导入分流规则", source, panel, 720, fitWindow: true);
+    }
+
     private async Task<bool> ShowInlineRoutingRuleDetailsAsync(DialogContext context, RulesItem rule,
         bool defaultOnly = false, bool websiteOnly = false)
     {
@@ -353,8 +414,21 @@ public sealed class WinUIPlatformService
         return await ShowDialogAsync("策略组 / 代理链", viewModel, new GroupServerEditorView(viewModel), 1120);
     }
 
-    private async Task<bool> ShowDialogAsync(string title, object viewModel, UIElement content, double width)
+    private async Task<bool> ShowDialogAsync(string title, object viewModel, UIElement content, double width,
+        bool fitWindow = false)
     {
+        var height = 650d;
+        if (fitWindow && _window.Content is FrameworkElement root)
+        {
+            width = Math.Min(width, Math.Max(240, root.ActualWidth - 96));
+            height = Math.Min(height, Math.Max(200, root.ActualHeight - 180));
+            content = new ScrollViewer
+            {
+                Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+        }
         if (_dialogs.TryPeek(out var parent))
         {
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -364,7 +438,7 @@ public sealed class WinUIPlatformService
         var contentHost = new Border
         {
             Width = width,
-            Height = 650,
+            Height = height,
             MaxWidth = width,
             Child = content
         };

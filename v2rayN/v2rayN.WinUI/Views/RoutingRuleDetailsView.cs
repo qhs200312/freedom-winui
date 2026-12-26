@@ -48,6 +48,13 @@ public sealed class RoutingRuleDetailsView : UserControl
             domains.PlaceholderText = "example.com";
             domains.ClearValue(Control.FontFamilyProperty);
             form.Children.Add(domains);
+            form.Children.Add(new TextBlock
+            {
+                Text = "网站的登录、接口和资源域名也需要走同一节点。FANZA / DMM 已内置关联域名；你单独添加的域名规则优先。",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["MutedTextBrush"]
+            });
             form.Children.Add(BuildOutboundField("处理方式"));
             var error = new TextBlock
             {

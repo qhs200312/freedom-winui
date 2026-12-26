@@ -1,6 +1,6 @@
 namespace ServiceLib.Services;
 
-public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
+public class UpdateService(Config config, Func<bool, string, Task> updateFunc, IWebProxy? requiredProxy = null)
 {
     private readonly Config? _config = config;
     private readonly Func<bool, string, Task>? _updateFunc = updateFunc;
@@ -55,14 +55,14 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
     public Task CheckUpdateCore(ECoreType type, bool preRelease)
         => CheckUpdateCore(type, preRelease, CancellationToken.None);
 
-    public async Task CheckUpdateCore(ECoreType type, bool preRelease, CancellationToken cancellationToken)
+    public async Task<bool> CheckUpdateCore(ECoreType type, bool preRelease, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        DownloadService downloadHandle = new();
+        DownloadService downloadHandle = new() { RequiredProxy = requiredProxy };
         var displayName = type == ECoreType.v2rayN ? Global.AppName : type.ToString();
         AppEvents.UpdateStatusChanged.Publish(new(type, UpdateStage.Checking));
         await UpdateFunc(false, string.Format(ResUI.MsgStartUpdating, displayName));
-        var result = await CheckUpdateAsync(downloadHandle, type, preRelease).WaitAsync(cancellationToken);
+        var result = await CheckUpdateAsync(downloadHandle, type, preRelease, cancellationToken).WaitAsync(cancellationToken);
         if (result.Success)
         {
             var version = result.Version?.ToVersionString();
@@ -99,6 +99,7 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
                 await UpdateFunc(false, ResUI.MsgUnpacking);
                 await UpdateFunc(true, fileName);
                 completed = true;
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -109,6 +110,7 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
             {
                 AppEvents.UpdateStatusChanged.Publish(new(type, UpdateStage.Failed, version, Error: ex.Message));
                 await UpdateFunc(false, ex.Message);
+                return false;
             }
             finally
             {
@@ -126,6 +128,7 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
             {
                 await UpdateFunc(false, result.Msg);
             }
+            return result.IsUpToDate;
         }
     }
 
@@ -183,11 +186,12 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
 
     #region CheckUpdate private
 
-    private async Task<UpdateResult> CheckUpdateAsync(DownloadService downloadHandle, ECoreType type, bool preRelease)
+    private async Task<UpdateResult> CheckUpdateAsync(DownloadService downloadHandle, ECoreType type, bool preRelease,
+        CancellationToken cancellationToken = default)
     {
         try
         {
-            var result = await GetRemoteVersion(downloadHandle, type, preRelease);
+            var result = await GetRemoteVersion(downloadHandle, type, preRelease, cancellationToken);
             if (!result.Success || result.Version is null)
             {
                 if (type == ECoreType.v2rayN && result.Msg.IsNullOrEmpty())
@@ -196,7 +200,7 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
             }
             return await ParseDownloadUrl(type, result);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             Logging.SaveLog(_tag, ex);
             await UpdateFunc(false, ex.Message);
@@ -204,7 +208,8 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
         }
     }
 
-    private async Task<UpdateResult> GetRemoteVersion(DownloadService downloadHandle, ECoreType type, bool preRelease)
+    private async Task<UpdateResult> GetRemoteVersion(DownloadService downloadHandle, ECoreType type, bool preRelease,
+        CancellationToken cancellationToken)
     {
         var coreInfo = CoreInfoManager.Instance.GetCoreInfo(type);
         if (type == ECoreType.v2rayN)
@@ -222,7 +227,9 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
         if (preRelease)
         {
             var url = coreInfo?.ReleaseApiUrl;
-            var result = await downloadHandle.TryDownloadString(url, true, Global.AppName);
+            var result = requiredProxy is null
+                ? await downloadHandle.TryDownloadString(url, true, Global.AppName)
+                : await downloadHandle.DownloadUpdateMetadataAsync(url!, cancellationToken);
             if (result.IsNullOrEmpty())
             {
                 return new UpdateResult(false, "");
@@ -236,7 +243,7 @@ public class UpdateService(Config config, Func<bool, string, Task> updateFunc)
         else
         {
             var url = $"{coreInfo.Url?.TrimEnd('/')}/latest";
-            var lastUrl = await downloadHandle.UrlRedirectAsync(url, true);
+            var lastUrl = await downloadHandle.UrlRedirectAsync(url, true, cancellationToken);
             if (lastUrl == null)
             {
                 return new UpdateResult(false, "");

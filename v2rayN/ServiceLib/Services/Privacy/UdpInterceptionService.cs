@@ -10,8 +10,16 @@ public sealed class UdpInterceptionService
     private WindowsJobService? _job;
     private FileStream? _directoryLock;
     private CancellationTokenSource? _monitorCancellation;
+    private readonly UdpFallbackProtection _fallback;
+    private Config? _activeConfig;
     private string _status = "关闭";
-    public string Status => Volatile.Read(ref _status);
+    public string Status => Volatile.Read(ref _status)
+        + (_fallback.Enabled ? $"；{_fallback.Description}" : "");
+
+    public UdpInterceptionService(UdpFallbackProtection? fallback = null)
+    {
+        _fallback = fallback ?? new();
+    }
 
     public async Task StartAsync(Config config, int socksPort, bool supportedConfiguration,
         Func<bool> coreAlive, Func<bool, string, Task> report)
@@ -19,9 +27,20 @@ public sealed class UdpInterceptionService
         await _gate.WaitAsync();
         try
         {
+            _activeConfig = config;
+            ApplyFallback(config);
             await StopUnderLock();
             _status = "关闭";
-            if (!config.GuiItem.EnableUdpInterception) return;
+            if (!config.GuiItem.EnableUdpInterception)
+            {
+                if (_fallback.Enabled)
+                {
+                    _status = "仅阻断模式";
+                    StartMonitor(null, config, coreAlive, report);
+                    await ReportFallbackAsync(report);
+                }
+                return;
+            }
             if (config.TunModeItem.EnableTun)
             {
                 _status = "已暂停（TUN 接管）";
@@ -30,6 +49,7 @@ public sealed class UdpInterceptionService
             if (!coreAlive())
             {
                 _status = "等待内核";
+                if (_fallback.Enabled) StartMonitor(null, config, coreAlive, report);
                 return;
             }
             if (!supportedConfiguration)
@@ -71,7 +91,7 @@ public sealed class UdpInterceptionService
                 throw new InvalidOperationException("本地 SOCKS5 UDP ASSOCIATE 检查失败");
             _status = "检查 STUN 代理链路";
             if (!await ProbeExternalStunAsync(socksPort))
-                throw new InvalidOperationException("STUN UDP 代理链路不可用，已保持普通代理模式");
+                throw new InvalidOperationException("当前分流出口未收到有效 STUN UDP 回复，请切换支持 UDP 的节点或检查服务端 UDP 转发");
 
             await WriteAtomically(Path.Combine(directory, "app-config.json"), json);
             var logDirectory = Path.Combine(directory, "logs");
@@ -114,20 +134,26 @@ public sealed class UdpInterceptionService
                     + "。诊断日志：bin/proxifyre/logs（freedom-udp.log、freedom-udp-internal.log）");
             }
             if (process.HasExited) throw new InvalidOperationException("转发进程已退出");
+            _fallback.Dispose();
             _status = "运行中（实验性）";
-            _monitorCancellation = new CancellationTokenSource();
-            _ = MonitorAsync(process, coreAlive, report, _monitorCancellation.Token);
+            StartMonitor(process, config, coreAlive, report);
             await report(false, "普通模式 UDP 接管已启动；已配置应用的接管流量通过专用入口优先走代理，不再套用普通直连分流。组件退出及 IPv6 分片仍可能绕过，此功能不是完整防泄漏边界。");
         }
         catch (Exception ex)
         {
+            ApplyFallback(config);
             await StopUnderLock();
             var reason = ex is OperationCanceledException
                 ? "等待驱动和应用关联就绪超时，请查看转发日志"
                 : ex.Message;
             _status = $"未接管：{reason}";
             Logging.SaveLog("UDP interception startup failed.", ex);
-            await report(true, $"{_status}。普通代理仍可使用，但 UDP 可能直连。");
+            if (_fallback.Enabled)
+            {
+                StartMonitor(null, config, coreAlive, report);
+                await ReportFallbackAsync(report);
+            }
+            else await report(true, $"{_status}。普通代理仍可使用，但 UDP 可能直连。");
         }
         finally
         {
@@ -135,20 +161,44 @@ public sealed class UdpInterceptionService
         }
     }
 
-    public async Task StopAsync()
+    public async Task StopAsync(bool preserveProtection = false)
     {
         await _gate.WaitAsync();
         try
         {
+            if (preserveProtection && _activeConfig is { } config) ApplyFallback(config);
             await StopUnderLock();
+            if (!preserveProtection) _fallback.Dispose();
             _status = "未启动";
+            if (preserveProtection && _fallback.Enabled && _activeConfig is { } active)
+                StartMonitor(null, active, () => false, (_, _) => Task.CompletedTask);
         }
         finally { _gate.Release(); }
     }
 
-    private async Task MonitorAsync(ProcessService process, Func<bool> coreAlive,
+    private void ApplyFallback(Config config)
+    {
+        if (config.GuiItem.BlockUdpWhenInterceptionFails && !config.TunModeItem.EnableTun)
+            _fallback.Enable(config.GuiItem.UdpInterceptionApplications);
+        else _fallback.Dispose();
+    }
+
+    private Task ReportFallbackAsync(Func<bool, string, Task> report) =>
+        report(true, $"{Status}。TCP 代理可继续使用；阻断不会恢复节点 UDP 能力。"
+            + (_fallback.Error is not null || _fallback.ProtectedPathCount == 0
+                ? "尚未完成 UDP 阻断，请以管理员身份运行并先启动目标应用。" : ""));
+
+    private void StartMonitor(ProcessService? process, Config config, Func<bool> coreAlive,
+        Func<bool, string, Task> report)
+    {
+        _monitorCancellation = new CancellationTokenSource();
+        _ = MonitorAsync(process, config, coreAlive, report, _monitorCancellation.Token);
+    }
+
+    private async Task MonitorAsync(ProcessService? process, Config config, Func<bool> coreAlive,
         Func<bool, string, Task> report, CancellationToken token)
     {
+        var nextResolution = 0L;
         try
         {
             while (true)
@@ -158,16 +208,33 @@ public sealed class UdpInterceptionService
                 try
                 {
                     if (!ReferenceEquals(_process, process)) return;
+                    if (process is null)
+                    {
+                        if (Stopwatch.GetTimestamp() < nextResolution) continue;
+                        nextResolution = Stopwatch.GetTimestamp() + 2 * Stopwatch.Frequency;
+                        var previous = _fallback.Description;
+                        ApplyFallback(config);
+                        if (!_fallback.Enabled) return;
+                        if (previous != _fallback.Description) await ReportFallbackAsync(report);
+                        continue;
+                    }
                     if (!process.HasExited && coreAlive()) continue;
+                    ApplyFallback(config);
                     await StopUnderLock();
                     _status = "未接管：内核或转发进程退出";
-                    await report(true, "UDP 接管已停止，目标应用可能恢复直连。");
+                    if (_fallback.Enabled)
+                    {
+                        StartMonitor(null, config, coreAlive, report);
+                        await ReportFallbackAsync(report);
+                    }
+                    else await report(true, "UDP 接管已停止，目标应用可能恢复直连。");
                     return;
                 }
                 finally { _gate.Release(); }
             }
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex) { Logging.SaveLog("UDP protection monitor", ex); }
     }
 
     private async Task StopUnderLock()

@@ -50,12 +50,21 @@ public partial class CoreConfigV2rayService
 
             if (UdpInterceptionConfig.ShouldCreateInbound(context))
             {
+                var interceptedSniffing = inbound.sniffing;
+                if (interceptedSniffing.enabled && WebsiteRoutingPolicy.InterceptedPinnedRules(context).Any())
+                {
+                    interceptedSniffing = JsonUtils.DeepCopy(interceptedSniffing);
+                    interceptedSniffing.destOverride = (interceptedSniffing.destOverride ?? ["http", "tls"])
+                        .Concat(["quic"]).Distinct().ToList();
+                    interceptedSniffing.routeOnly = true;
+                }
                 _coreConfig.inbounds.Add(new()
                 {
                     tag = UdpInterceptionConfig.InboundTag,
                     listen = Global.Loopback,
                     port = AppManager.Instance.GetLocalPort(EInboundProtocol.udpInterception),
                     protocol = nameof(EInboundProtocol.socks),
+                    sniffing = interceptedSniffing,
                     settings = new() { udp = true, auth = "noauth" }
                 });
             }

@@ -12,13 +12,17 @@ public class DownloadService
     public event ErrorEventHandler? Error;
     public event EventHandler<DownloadProgressSnapshot>? ProgressChanged;
 
+    internal IWebProxy? RequiredProxy { get; init; }
+
     private static readonly string _tag = "DownloadService";
 
     /// <summary>
     /// Downloads data with the specified proxy and reports progress messages.
     /// </summary>
-    public async Task<int> DownloadDataAsync(string url, IWebProxy webProxy, int downloadTimeout, Func<bool, string, Task> updateFunc)
+    public async Task<int> DownloadDataAsync(string url, IWebProxy webProxy, int downloadTimeout, Func<bool, string, Task> updateFunc,
+        CancellationToken cancellationToken = default)
     {
+        url = GithubMirror.Apply(url);
         try
         {
             var progress = new Progress<string>();
@@ -27,8 +31,9 @@ public class DownloadService
             await DownloaderHelper.Instance.DownloadDataAsync4Speed(webProxy,
                   url,
                   progress,
-                  downloadTimeout);
+                  downloadTimeout, cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             await updateFunc?.Invoke(false, ex.Message);
@@ -50,6 +55,7 @@ public class DownloadService
 
     public async Task<bool> DownloadFileWithResultAsync(string url, string fileName, bool blProxy, int downloadTimeout)
     {
+        url = GithubMirror.Apply(url);
         try
         {
             UpdateCompleted?.Invoke(this, new UpdateResult(false, $"{ResUI.Downloading}   {url}"));
@@ -91,6 +97,7 @@ public class DownloadService
     public async Task DownloadFileWithProgressAsync(string url, string fileName, bool useProxy,
         IProgress<DownloadProgressSnapshot> progress, CancellationToken cancellationToken = default)
     {
+        url = GithubMirror.Apply(url);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var client = await CreateUpdateClientAsync(url, useProxy);
@@ -127,6 +134,7 @@ public class DownloadService
 
     public async Task<string?> DownloadUpdateChecksumAsync(string url, CancellationToken cancellationToken = default)
     {
+        url = GithubMirror.Apply(url);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         using var client = await CreateUpdateClientAsync(url, true);
@@ -161,12 +169,14 @@ public class DownloadService
     /// <summary>
     /// Gets redirect target URL without following redirects automatically.
     /// </summary>
-    public async Task<string?> UrlRedirectAsync(string url, bool blProxy)
+    public async Task<string?> UrlRedirectAsync(string url, bool blProxy, CancellationToken cancellationToken = default)
     {
+        url = GithubMirror.Apply(url);
         var webRequestHandler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
-            Proxy = await GetWebProxy(blProxy, url)
+            Proxy = await GetWebProxy(blProxy, url),
+            ConnectTimeout = TimeSpan.FromSeconds(5)
         };
         var certificateChainPolicy = CertPemManager.Instance.BuildCertificateChainPolicy();
         if (certificateChainPolicy != null)
@@ -174,9 +184,9 @@ public class DownloadService
             webRequestHandler.SslOptions.CertificateChainPolicy = certificateChainPolicy;
             webRequestHandler.SslOptions.RemoteCertificateValidationCallback = null;
         }
-        using var client = new HttpClient(webRequestHandler);
+        using var client = new HttpClient(webRequestHandler) { Timeout = TimeSpan.FromSeconds(15) };
 
-        var response = await client.GetAsync(url);
+        using var response = await client.GetAsync(url, cancellationToken);
         if (response.StatusCode == HttpStatusCode.Redirect && response.Headers.Location is not null)
         {
             return response.Headers.Location.ToString();
@@ -194,8 +204,42 @@ public class DownloadService
     /// </summary>
     public async Task<string?> TryDownloadString(string url, bool blProxy, string userAgent)
     {
+        url = GithubMirror.Apply(url);
         var webProxy = await GetWebProxy(blProxy, url);
         return await TryDownloadString(url, webProxy, userAgent);
+    }
+
+    internal async Task<string> DownloadUpdateMetadataAsync(string url, CancellationToken cancellationToken)
+    {
+        url = GithubMirror.Apply(url);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using var client = await CreateUpdateClientAsync(url, true);
+        return await client.GetStringAsync(url, timeout.Token);
+    }
+
+    public async Task<string> DownloadRoutingRulesAsync(string url, CancellationToken cancellationToken = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        cancellationToken = timeout.Token;
+        var uri = new Uri(GithubMirror.Apply(RoutingRuleImporter.NormalizeSourceUrl(url).AbsoluteUri));
+        var proxy = await GetWebProxy(true, uri.AbsoluteUri);
+        using var handler = new SocketsHttpHandler
+        {
+            Proxy = proxy, UseProxy = proxy != null, ConnectTimeout = TimeSpan.FromSeconds(10)
+        };
+        var chainPolicy = CertPemManager.Instance.BuildCertificateChainPolicy();
+        if (chainPolicy != null) handler.SslOptions.CertificateChainPolicy = chainPolicy;
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
+        client.DefaultRequestHeaders.UserAgent.TryParseAdd(Utils.GetVersion(false));
+        using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength > 32 * 1024 * 1024)
+            throw new InvalidDataException("规则下载超过 32 MiB 限制。");
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream, Encoding.UTF8, true);
+        return await RoutingRuleImporter.ReadTextAsync(reader, cancellationToken);
     }
 
     /// <summary>
@@ -248,6 +292,7 @@ public class DownloadService
     /// </summary>
     private async Task<string?> DownloadStringAsync(string url, IWebProxy? webProxy, string userAgent, int timeout)
     {
+        url = GithubMirror.Apply(url);
         try
         {
             var connectTimeout = Math.Clamp(timeout / 5, 2, 5);
@@ -305,6 +350,7 @@ public class DownloadService
     /// </summary>
     private async Task<string?> DownloadStringViaDownloader(string url, IWebProxy? webProxy, string userAgent, int timeout)
     {
+        url = GithubMirror.Apply(url);
         try
         {
             if (userAgent.IsNullOrEmpty())
@@ -335,6 +381,8 @@ public class DownloadService
         {
             return null;
         }
+
+        if (RequiredProxy is not null) return RequiredProxy;
 
         var systemProxy = GetSystemProxy(destinationUrl, HttpClient.DefaultProxy);
         if (systemProxy != null)

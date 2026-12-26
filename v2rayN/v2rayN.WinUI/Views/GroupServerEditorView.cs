@@ -66,9 +66,21 @@ public sealed class GroupServerEditorView : UserControl
             viewModel.SelectedChild = _childList.SelectedItem as ProfileItem ?? new ProfileItem();
             viewModel.SelectedChildren = _childList.SelectedItems.Cast<ProfileItem>().ToList();
         };
-        lists.Children.Add(_previewList);
-        Grid.SetColumn(_childList, 1);
-        lists.Children.Add(_childList);
+        var previewPanel = new Border
+        {
+            Style = (Style)Application.Current.Resources["PanelStyle"],
+            Padding = new Thickness(4),
+            Child = _previewList
+        };
+        var childPanel = new Border
+        {
+            Style = (Style)Application.Current.Resources["PanelStyle"],
+            Padding = new Thickness(4),
+            Child = _childList
+        };
+        lists.Children.Add(previewPanel);
+        Grid.SetColumn(childPanel, 1);
+        lists.Children.Add(childPanel);
         Grid.SetRow(lists, 2);
         root.Children.Add(lists);
         Content = root;

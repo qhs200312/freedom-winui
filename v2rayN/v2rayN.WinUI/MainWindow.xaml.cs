@@ -77,6 +77,9 @@ public sealed partial class MainWindow : Window
     private OutboundIpResult? _lastOutboundIpResult;
     private string _lastDiagnosticsRoute = string.Empty;
     private readonly CancellationTokenSource _diagnosticsLifetime = new();
+    private CancellationTokenSource? _outboundRequest;
+    private bool _dashboardReady;
+    private bool? _lastHideIpInfo;
     private bool _checkingNodeLatency;
     private string _lastMessage = string.Empty;
     private DateTime _lastMessageAt;
@@ -148,6 +151,11 @@ public sealed partial class MainWindow : Window
             ThreadPool.RegisterWaitForSingleObject(App.ProgramStarted, (_, _) => DispatcherQueue.TryEnqueue(ShowMainWindow), null, Timeout.Infinite, false);
         }
         _appWindow.Closing += AppWindow_Closing;
+        _appWindow.Changed += (_, _) =>
+        {
+            if (!_appWindow.IsVisible || _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+                _outboundRequest?.Cancel();
+        };
 
         ProfilesList.ItemsSource = _profilesViewModel.ProfileItems;
         ProfileGroupCombo.ItemsSource = _profilesViewModel.SubItems;
@@ -165,7 +173,6 @@ public sealed partial class MainWindow : Window
         Closed += MainWindow_Closed;
         SelectNavItem("dashboard");
         NavigateToTag("dashboard");
-        _ = RefreshOutboundIpAsync();
 
         if (AppManager.Instance.Config.UiItem.AutoHideStartup)
         {
@@ -193,6 +200,8 @@ public sealed partial class MainWindow : Window
         {
             if (updateCheckStarted) return;
             updateCheckStarted = true;
+            _dashboardReady = true;
+            _ = RefreshOutboundIpAsync();
             await _updates.CheckOnStartupAsync();
         };
     }
@@ -252,6 +261,24 @@ public sealed partial class MainWindow : Window
 
     private void RefreshDashboard()
     {
+        var hideIp = AppManager.Instance.Config.UiItem.HideColumnIpInfo;
+        if (_lastHideIpInfo != hideIp)
+        {
+            _lastHideIpInfo = hideIp;
+            if (hideIp)
+            {
+                _outboundRequest?.Cancel();
+                _lastOutboundIpResult = null;
+                OutboundIpText.Text = "已隐藏";
+                OutboundIpDetailText.Text = "";
+                OutboundCountryFlag.SetCountry(null);
+                OutboundIpQuality.Result = null;
+                CopyOutboundIpButton.IsEnabled = false;
+                OutboundIpDetailsButton.IsEnabled = false;
+                foreach (var item in _profilesViewModel.ProfileItems) item.IpQuality = null;
+            }
+            else if (_dashboardReady) _ = RefreshOutboundIpAsync();
+        }
         if (_lastDiagnosticsRoute != NetworkDiagnosticsRoute.Identity) InvalidateDiagnostics();
         _updatingControls = true;
         var active = _profilesViewModel.ProfileItems.FirstOrDefault(item => item.IndexId == AppManager.Instance.Config.IndexId);
@@ -273,8 +300,10 @@ public sealed partial class MainWindow : Window
         }
         CoreStatusText.Text = coreRunning ? "● 运行中" : "○ 未运行";
         ToolTipService.SetToolTip(CoreStatusBadge, GetCoreStatusText());
-        HeaderStateGlyph.Glyph = coreRunning ? "\uE73E" : "\uE769";
-        HeaderStatusPanel.Opacity = coreRunning ? 1 : 0.55;
+        RestartCoreButton.Opacity = coreRunning ? 1 : 0.6;
+        var restartLabel = coreRunning ? "重启服务" : "启动服务";
+        ToolTipService.SetToolTip(RestartCoreButton, restartLabel);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(RestartCoreButton, restartLabel);
         if (coreRunning && (coreTypeChanged || _coreStartedAt is null))
         {
             _coreStartedAt = Stopwatch.GetTimestamp();
@@ -287,6 +316,7 @@ public sealed partial class MainWindow : Window
         CoreUptimeText.Text = $"{(int)uptime.TotalHours:00}:{uptime:mm\\:ss}";
         RefreshMemoryUsage();
         UdpInterceptionStatusText.Text = AppManager.Instance.Config.GuiItem.EnableUdpInterception
+            || AppManager.Instance.Config.GuiItem.BlockUdpWhenInterceptionFails
             ? $"UDP 接管：{CoreManager.Instance.UdpInterceptionStatus}"
             : "UDP 接管：关闭";
         CoreToggleButton.UpdateState(coreRunning);
@@ -499,6 +529,8 @@ public sealed partial class MainWindow : Window
         DashboardPage.Visibility = tag == "dashboard" ? Visibility.Visible : Visibility.Collapsed;
         ProfilesPage.Visibility = tag == "profiles" ? Visibility.Visible : Visibility.Collapsed;
         ModulePage.Visibility = tag is not ("dashboard" or "profiles") ? Visibility.Visible : Visibility.Collapsed;
+        if (tag != "dashboard") _outboundRequest?.Cancel();
+        else if (_lastOutboundIpResult == null || OutboundIpQuality.Result == null) _ = RefreshOutboundIpAsync();
 
         // Always show the target page fully opaque — no fade (fade caused blank/stuck frames).
         DashboardPage.Opacity = 1;
@@ -570,6 +602,7 @@ public sealed partial class MainWindow : Window
             catch (Exception ex)
             {
                 Debug.WriteLine($"Failed to create module '{tag}': {ex}");
+                Logging.SaveLog($"Failed to create module '{tag}'", ex);
                 if (_currentNavTag == tag)
                 {
                     ModuleContent.Content = CreateLoadErrorContent("功能加载失败，请重试。", () => QueueModuleCreation(tag));
@@ -654,14 +687,34 @@ public sealed partial class MainWindow : Window
     {
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        var filter = new TextBox { Header = "正则筛选", Width = 320 };
-        filter.TextChanged += (_, _) => _msgViewModel.MsgFilter = filter.Text;
+        var filter = new TextBox { Header = "正则筛选（留空显示全部）", Width = 320, Text = _msgViewModel.MsgFilter };
+        var refreshStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
+        void UpdateRefreshStatus() => refreshStatus.Text = _msgViewModel.AutoRefresh
+            ? $"自动刷新中 · 日志等级：{AppManager.Instance.Config.CoreBasicItem.Loglevel} · {(string.IsNullOrEmpty(_msgViewModel.MsgFilter) ? "显示全部" : "正在正则筛选，留空可显示全部")}。info 显示正常连接；文件保存不影响实时显示。"
+            : "自动刷新已暂停，仍保留最近日志。点击“刷新”查看缓存，或打开自动刷新继续显示。";
+        filter.TextChanged += (_, _) =>
+        {
+            _msgViewModel.MsgFilter = filter.Text;
+            UpdateRefreshStatus();
+        };
         var autoRefresh = new ToggleSwitch { Header = "自动刷新", IsOn = _msgViewModel.AutoRefresh };
-        autoRefresh.Toggled += (_, _) => _msgViewModel.AutoRefresh = autoRefresh.IsOn;
+        autoRefresh.Toggled += (_, _) =>
+        {
+            _msgViewModel.AutoRefresh = autoRefresh.IsOn;
+            UpdateRefreshStatus();
+        };
+        UpdateRefreshStatus();
+        var refresh = new Button { Content = "刷新" };
         var clear = new Button { Content = "清空" };
-        var logBox = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = new FontFamily("Cascadia Mono") };
+        var logBox = new TextBox
+        {
+            IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+            FontFamily = new FontFamily("Cascadia Mono"),
+            PlaceholderText = "等待内核消息。启动服务并访问网页后会显示连接记录；如无记录，请检查日志等级和正则筛选。"
+        };
         _logTextBox = logBox;
         _logFlushTimer = DispatcherQueue.CreateTimer();
         _logFlushTimer.Interval = TimeSpan.FromMilliseconds(120);
@@ -670,17 +723,33 @@ public sealed partial class MainWindow : Window
         _logFlushTimer.Start();
         clear.Click += (_, _) =>
         {
+            _msgViewModel.ClearPending();
+            _platform.ClearLogHistory();
             lock (_pendingLogLock)
             {
                 _pendingLogText.Clear();
             }
             logBox.Text = string.Empty;
         };
+        refresh.Click += async (_, _) =>
+        {
+            await _msgViewModel.RefreshAsync();
+            FlushPendingLogs();
+        };
+        root.Loaded += async (_, _) =>
+        {
+            UpdateRefreshStatus();
+            await _msgViewModel.RefreshAsync();
+            FlushPendingLogs();
+        };
         controls.Children.Add(filter);
         controls.Children.Add(autoRefresh);
+        controls.Children.Add(refresh);
         controls.Children.Add(clear);
         root.Children.Add(controls);
-        Grid.SetRow(logBox, 1);
+        Grid.SetRow(refreshStatus, 1);
+        root.Children.Add(refreshStatus);
+        Grid.SetRow(logBox, 2);
         root.Children.Add(logBox);
         _platform.LogSink = text =>
         {
@@ -1031,6 +1100,31 @@ public sealed partial class MainWindow : Window
         RefreshDashboard();
     }
 
+    private async void RestartCore_Click(object sender, RoutedEventArgs e)
+    {
+        RestartCoreButton.IsEnabled = false;
+        HeaderStateGlyph.Visibility = Visibility.Collapsed;
+        RestartCoreProgress.IsActive = true;
+        try
+        {
+            await RunOperationAsync(async () =>
+            {
+                if (Enum.IsDefined(AppManager.Instance.RunningCoreType))
+                {
+                    await CoreManager.Instance.CoreStop();
+                }
+                await _mainViewModel.Reload();
+            });
+        }
+        finally
+        {
+            RestartCoreProgress.IsActive = false;
+            HeaderStateGlyph.Visibility = Visibility.Visible;
+            RestartCoreButton.IsEnabled = true;
+            RefreshDashboard();
+        }
+    }
+
     private void ProxyModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_updatingControls && ProxyModeCombo.SelectedIndex >= 0)
@@ -1057,20 +1151,26 @@ public sealed partial class MainWindow : Window
         _lastMemorySampleAt = Stopwatch.GetTimestamp();
         var core = AppManager.Instance.RunningCoreType;
         var running = Enum.IsDefined(core);
-        var workingSet = running ? CoreManager.Instance.MainWorkingSet64 : 0;
-        UpdateCoreMemoryDisplay(core, workingSet);
+        var main = running ? CoreManager.Instance.MainWorkingSet64 : 0;
+        var auxiliary = running ? CoreManager.Instance.AuxiliaryWorkingSet64 : 0;
+        UpdateCoreMemoryDisplay(core, main + auxiliary, auxiliary);
     }
 
-    private void UpdateCoreMemoryDisplay(ECoreType core, long workingSet)
+    private void UpdateCoreMemoryDisplay(ECoreType core, long workingSet, long auxiliary = 0)
     {
         var running = Enum.IsDefined(core);
         var name = core == ECoreType.sing_box ? "sing-box" : core == ECoreType.Xray ? "Xray" : core.ToString();
-        CoreMemoryTitleText.Text = running ? $"{name} 内存" : "核心内存";
+        CoreMemoryTitleText.Text = running ? auxiliary > 0 ? "核心总内存" : $"{name} 内存" : "核心内存";
         var hasMemory = running && workingSet > 0;
         CoreMemoryText.Text = hasMemory
             ? (workingSet / 1048576d).ToString("F1", CultureInfo.CurrentCulture) : "--";
         CoreMemoryUnitText.Visibility = hasMemory ? Visibility.Visible : Visibility.Collapsed;
-        MemoryDetailText.Text = running ? workingSet > 0 ? $"{name} · 运行中" : $"{name} · 正在获取" : "尚未启动核心";
+        MemoryDetailText.Text = running
+            ? auxiliary > 0
+                ? $"主 {(Math.Max(0, workingSet - auxiliary) / 1048576d).ToString("F1", CultureInfo.CurrentCulture)} · 辅助 {(auxiliary / 1048576d).ToString("F1", CultureInfo.CurrentCulture)} MiB"
+                : workingSet > 0 ? $"{name} · 运行中" : $"{name} · 正在获取"
+            : "尚未启动核心";
+        ToolTipService.SetToolTip(CoreMemoryTitleText, auxiliary > 0 ? $"{name} 主内核与辅助进程的内存总占用" : null);
     }
 
     private void RefreshLifetimeTraffic()
@@ -1163,25 +1263,45 @@ public sealed partial class MainWindow : Window
 
     private async Task DetectOutboundIpAsync()
     {
-        if (_checkingOutboundIp)
+        if (_checkingOutboundIp || !_dashboardReady || _shuttingDown
+            || !AppManager.Instance.ShowInTaskbar || DashboardPage.Visibility != Visibility.Visible
+            || _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
         {
+            return;
+        }
+        if (AppManager.Instance.Config.UiItem.HideColumnIpInfo)
+        {
+            OutboundIpText.Text = "已隐藏";
+            OutboundIpQuality.Result = null;
+            return;
+        }
+        if (!Enum.IsDefined(AppManager.Instance.RunningCoreType))
+        {
+            OutboundIpText.Text = "--";
+            OutboundIpDetailText.Text = "启动内核后检测代理出口";
+            OutboundIpQuality.Result = null;
             return;
         }
 
         _checkingOutboundIp = true;
+        using var overall = new CancellationTokenSource(TimeSpan.FromSeconds(70));
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(_diagnosticsLifetime.Token, overall.Token);
+        _outboundRequest = request;
         OutboundIpProgress.IsActive = true;
         RefreshOutboundIpButton.IsEnabled = false;
         CopyOutboundIpButton.IsEnabled = false;
         OutboundIpDetailsButton.IsEnabled = false;
         _lastOutboundIpResult = null;
+        OutboundIpQuality.Result = null;
         OutboundCountryFlag.SetCountry(null);
         OutboundIpText.Text = "检测中...";
         OutboundIpDetailText.Text = "正在通过当前网络路径查询";
         var route = NetworkDiagnosticsRoute.Identity;
         try
         {
-            var result = await _outboundIpService.DetectAsync(_diagnosticsLifetime.Token);
-            if (_shuttingDown || route != NetworkDiagnosticsRoute.Identity) return;
+            await using var session = await _outboundIpService.OpenAsync(request.Token);
+            var result = await session.DetectAsync(request.Token);
+            if (_shuttingDown || request.IsCancellationRequested || route != NetworkDiagnosticsRoute.Identity) return;
             _lastOutboundIpResult = result;
             OutboundIpText.Text = result.Ip;
             OutboundIpDetailText.Text = result.LocationText;
@@ -1189,11 +1309,40 @@ public sealed partial class MainWindow : Window
             ToolTipService.SetToolTip(OutboundIpDetailText, result.Route);
             OutboundIpDetailsButton.IsEnabled = true;
             CopyOutboundIpButton.IsEnabled = true;
+            // Keep the egress visible while classification is queried asynchronously.
+            try
+            {
+                var quality = await session.DetectQualityAsync(result.Ip, request.Token);
+                if (!_shuttingDown && !request.IsCancellationRequested && route == NetworkDiagnosticsRoute.Identity
+                    && !AppManager.Instance.Config.UiItem.HideColumnIpInfo)
+                    OutboundIpQuality.Result = quality;
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested)
+            {
+                if (overall.IsCancellationRequested && !_shuttingDown && route == NetworkDiagnosticsRoute.Identity
+                    && !AppManager.Instance.Config.UiItem.HideColumnIpInfo)
+                    OutboundIpQuality.Result = ServiceLib.Services.IpQuality.IpQualityResult.Unknown(result.Ip);
+            }
+            catch (Exception ex)
+            {
+                ServiceLib.Common.Logging.SaveLog("IpQuality dashboard", ex);
+                if (!request.IsCancellationRequested && route == NetworkDiagnosticsRoute.Identity)
+                    OutboundIpQuality.Result = ServiceLib.Services.IpQuality.IpQualityResult.Unknown(result.Ip);
+            }
         }
-        catch (OperationCanceledException) when (_diagnosticsLifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+            if (overall.IsCancellationRequested && !_shuttingDown && route == NetworkDiagnosticsRoute.Identity
+                && !AppManager.Instance.Config.UiItem.HideColumnIpInfo)
+            {
+                OutboundIpText.Text = "检测超时";
+                OutboundIpDetailText.Text = "请稍后主动重试";
+            }
+        }
         catch (Exception ex)
         {
             if (_shuttingDown || route != NetworkDiagnosticsRoute.Identity) return;
+            ServiceLib.Common.Logging.SaveLog("Outbound IP dashboard", ex);
             OutboundIpText.Text = "检测失败";
             OutboundIpDetailText.Text = "检查网络或 IP API 后重试";
             ShowMessage(ex.Message, InfoBarSeverity.Warning);
@@ -1201,6 +1350,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             _checkingOutboundIp = false;
+            _outboundRequest = null;
             OutboundIpProgress.IsActive = false;
             RefreshOutboundIpButton.IsEnabled = true;
             if (!_shuttingDown && route != NetworkDiagnosticsRoute.Identity) _ = RefreshOutboundIpAsync();
@@ -1209,6 +1359,8 @@ public sealed partial class MainWindow : Window
 
     private void InvalidateDiagnostics()
     {
+        _outboundRequest?.Cancel();
+        OutboundIpQuality.Result = null;
         _lastDiagnosticsRoute = NetworkDiagnosticsRoute.Identity;
         _lastOutboundIpResult = null;
         OutboundIpText.Text = "--";
@@ -1444,6 +1596,8 @@ public sealed partial class MainWindow : Window
 
     private void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        _outboundRequest?.Cancel();
+        _profilesViewModel.ServerSpeedtestStop();
         if (!_allowClose && !_shuttingDown)
         {
             args.Cancel = true;
@@ -1456,6 +1610,7 @@ public sealed partial class MainWindow : Window
     {
         _trayIcon.ShowWindow();
         AppManager.Instance.ShowInTaskbar = true;
+        if (_lastOutboundIpResult == null || OutboundIpQuality.Result == null) _ = RefreshOutboundIpAsync();
     }
 
     private async void ExitApplication()
@@ -1773,6 +1928,7 @@ public sealed partial class MainWindow : Window
 
     private async void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        _msgViewModel.Dispose();
         _dashboardTimer.Stop();
         _trafficTimer.Stop();
         _trafficAnimation.Dispose();
@@ -1781,6 +1937,7 @@ public sealed partial class MainWindow : Window
         _trayIcon.Dispose();
         _updates.Dispose();
         _diagnosticsLifetime.Cancel();
+        _profilesViewModel.ServerSpeedtestStop();
         foreach (var subscription in _subscriptions)
         {
             subscription.Dispose();

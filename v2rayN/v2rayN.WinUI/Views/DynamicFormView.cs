@@ -1,6 +1,5 @@
 using System.Collections;
 using System.ComponentModel;
-using System.Drawing.Text;
 using System.Reflection;
 using System.Windows.Input;
 using Microsoft.UI.Xaml;
@@ -24,7 +23,12 @@ public sealed class DynamicFormView : UserControl
     [
         "IsModified", "BlIsWindows", "BlIsLinux", "BlIsIsMacOS", "BlIsNonWindows",
         "BindingRoot", "ViewModelActivator", "ThrownExceptions", "IndexId", "ConfigType",
-        "ConfigVersion", "Subid", "IsSub", "PreSocksPort", "Sort"
+        "ConfigVersion", "Subid", "IsSub", "PreSocksPort", "Sort",
+        // Legacy WPF/Avalonia settings that the WinUI shell never applies.
+        "MacOSShowInDock", "EnableAutoAdjustMainLvColWidth", "EnableDragDropSort",
+        "MainGirdOrientation", "EnableHWA", "CurrentFontFamily", "AutoUpdateCores",
+        // Subscription bookkeeping fields, not user-editable.
+        "UpdateTime", "PrevProfile", "NextProfile"
     ];
 
     private static readonly Dictionary<string, int> SectionOrder = new()
@@ -61,8 +65,8 @@ public sealed class DynamicFormView : UserControl
 
         var formPanel = new StackPanel
         {
-            Spacing = 16,
-            Padding = new Thickness(4, 8, 16, 24),
+            Spacing = 12,
+            Padding = new Thickness(0, 4, 0, 20),
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         AddObjectFields(formPanel, viewModel, null, 0, _collapseSections);
@@ -248,8 +252,7 @@ public sealed class DynamicFormView : UserControl
                 Header = PropertyLabels.GetValueOrDefault(nested.Name, Humanize(nested.Name)),
                 IsExpanded = !collapseSections,
                 Content = nestedPanel,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch
+                Style = (Style)Application.Current.Resources["SettingsSectionExpanderStyle"]
             };
             var populated = false;
             void PopulateNested()
@@ -404,11 +407,10 @@ public sealed class DynamicFormView : UserControl
 
         var expander = new Expander
         {
-            Header = new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            Header = new TextBlock { Text = title, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
             IsExpanded = isExpanded,
             Content = grid,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch
+            Style = (Style)Application.Current.Resources["SettingsSectionExpanderStyle"]
         };
         expander.Expanding += (_, _) => Populate();
         if (isExpanded)
@@ -573,6 +575,20 @@ public sealed class DynamicFormView : UserControl
         {
             var toggle = new ToggleSwitch { Header = label, MinHeight = 48 };
             toggle.SetBinding(ToggleSwitch.IsOnProperty, binding);
+            if (property.Name == nameof(OptionSettingViewModel.BlockUdpWhenInterceptionFails))
+            {
+                toggle.Header = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap };
+                var field = new StackPanel { Spacing = 6 };
+                field.Children.Add(toggle);
+                field.Children.Add(new TextBlock
+                {
+                    Text = "需要管理员权限。使用 UDP 接管进程名单，阻止这些程序的全部 UDP 出站（含 IPv4、IPv6 和局域网）。"
+                        + "TCP 代理仍可使用；通话、QUIC 和局域网发现可能受影响。关闭开关、停止核心或退出后解除。"
+                        + "无法定位的程序不受保护；自定义程序请先启动，再确认首页状态。",
+                    TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = 0.8
+                });
+                return field;
+            }
             editor = toggle;
         }
         else if (propertyType.IsEnum)
@@ -670,55 +686,6 @@ public sealed class DynamicFormView : UserControl
             return null;
         }
 
-        if (property.Name == nameof(OptionSettingViewModel.EnableHWA))
-        {
-            // WinUI manages GPU rendering independently of the persisted legacy setting.
-            var panel = new StackPanel { Spacing = 6, MinHeight = 48 };
-            panel.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
-            panel.Children.Add(new TextBlock
-            {
-                Text = "GPU 优先（系统自动管理）",
-                TextWrapping = TextWrapping.Wrap
-            });
-            return panel;
-        }
-
-        if (property.Name == "MainGirdOrientation")
-        {
-            var combo = new ComboBox
-            {
-                Header = label,
-                ItemsSource = Utils.GetEnumNames<EGirdOrientation>(),
-                SelectedIndex = Math.Max(0, Convert.ToInt32(property.GetValue(source)))
-            };
-            combo.SelectionChanged += (_, _) => property.SetValue(source, combo.SelectedIndex);
-            return combo;
-        }
-
-        if (property.Name == "CurrentFontFamily")
-        {
-            var combo = new ComboBox
-            {
-                Header = label,
-                IsEditable = true,
-                HorizontalAlignment = HorizontalAlignment.Stretch
-            };
-            combo.SetBinding(ComboBox.TextProperty, binding);
-
-            var fontsLoaded = false;
-            combo.DropDownOpened += async (_, _) =>
-            {
-                if (fontsLoaded)
-                {
-                    return;
-                }
-
-                fontsLoaded = true;
-                combo.ItemsSource = await Task.Run(() => InstalledFonts.Value);
-            };
-            return combo;
-        }
-
         var definition = GetSettingChoices(property.Name);
         if (definition is null)
         {
@@ -758,12 +725,12 @@ public sealed class DynamicFormView : UserControl
             "SpeedPingTestUrl" => new(Global.SpeedPingTestUrls, true),
             "UdpTestTarget" => new(Global.UdpTestTargets, true),
             "SubConvertUrl" => new(Global.SubConvertUrls, true),
+            "GithubMirror" => new(Global.GithubMirrors, true),
             "GeoFileSourceUrl" => new(Global.GeoFilesSources, true),
             "SrsFileSourceUrl" => new(Global.SingboxRulesetSources, true),
             "RoutingRulesSourceUrl" => new(Global.RoutingRulesSources, true),
             "IPAPIUrl" => new(Global.IPAPIUrls, true),
             "RootCertProvider" => new(Global.RootCertProviders, false),
-            "SystemProxyAdvancedProtocol" => new(Global.IEProxyProtocols, false),
             "TunStack" => new(Global.TunStacks, false),
             "TunMtu" => new(Global.TunMtus, false),
             "TunIcmpRouting" => new(Global.TunIcmpRoutingPolicies, false),
@@ -772,24 +739,11 @@ public sealed class DynamicFormView : UserControl
         };
     }
 
-    private static readonly Lazy<IReadOnlyList<string>> InstalledFonts = new(() =>
-    {
-        try
-        {
-            using var collection = new InstalledFontCollection();
-            return collection.Families.Select(font => font.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).ToList();
-        }
-        catch
-        {
-            return [string.Empty];
-        }
-    });
-
     private static FieldMetadata GetFieldMetadata(string name, bool fullWidth, int order)
     {
         var section = name switch
         {
-            "ProxyStunTraffic" or "EnableUdpInterception" or "UdpInterceptionApplications" => "隐私保护",
+            "ProxyStunTraffic" or "EnableUdpInterception" or "BlockUdpWhenInterceptionFails" or "UdpInterceptionApplications" => "隐私保护",
             _ when name.StartsWith("Tun", StringComparison.OrdinalIgnoreCase) => "TUN 模式",
             _ when name.Contains("SystemProxy", StringComparison.OrdinalIgnoreCase) || name.StartsWith("NotProxy", StringComparison.OrdinalIgnoreCase) => "系统代理",
             _ when name.StartsWith("CoreType", StringComparison.OrdinalIgnoreCase) => "核心选择",
@@ -844,21 +798,19 @@ public sealed class DynamicFormView : UserControl
     {
         return name is
         "AutoRun" or "EnableStatistics" or "KeepOlderDedupl" or "DisplayRealTimeSpeed" or
-        "EnableAutoAdjustMainLvColWidth" or "AutoHideStartup" or "Hide2TrayWhenClose" or
-        "MacOSShowInDock" or "EnableDragDropSort" or "DoubleClick2Activate" or
-        "TrayMenuServersLimit" or "CurrentFontFamily" or "EnableHWA" or "MainGirdOrientation";
+        "AutoHideStartup" or "Hide2TrayWhenClose" or "DoubleClick2Activate" or "TrayMenuServersLimit";
     }
 
     private static bool IsSourceField(string name)
     {
         return name.Contains("SourceUrl", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("Update", StringComparison.OrdinalIgnoreCase) ||
-        name is "SubConvertUrl" or "IPAPIUrl" or "RootCertProvider";
+        name is "SubConvertUrl" or "IPAPIUrl" or "RootCertProvider" or "GithubMirror";
     }
 
     private static bool IsFullWidth(string name)
     {
-        return IsMultiline(name) ||
+        return name == nameof(OptionSettingViewModel.BlockUdpWhenInterceptionFails) || IsMultiline(name) ||
         name.EndsWith("Url", StringComparison.OrdinalIgnoreCase) ||
         name.EndsWith("Path", StringComparison.OrdinalIgnoreCase) ||
         name.Contains("Exceptions", StringComparison.OrdinalIgnoreCase) ||
@@ -1034,6 +986,7 @@ public sealed class DynamicFormView : UserControl
         ["AutoUpdateCores"] = "自动更新内核",
         ["ProxyStunTraffic"] = "STUN 服务器优先走代理",
         ["EnableUdpInterception"] = "普通代理 UDP 接管（实验性，需要驱动）",
+        ["BlockUdpWhenInterceptionFails"] = "UDP 接管不可用时阻止直连（实验性）",
         ["UdpInterceptionApplications"] = "UDP 接管进程名（分号或换行分隔）",
         ["SelectedSource"] = "配置内容", ["Remarks"] = "备注", ["Address"] = "服务器地址", ["Port"] = "端口",
         ["Id"] = "用户 ID", ["Password"] = "密码", ["Security"] = "加密方式", ["Network"] = "传输协议",
@@ -1042,11 +995,12 @@ public sealed class DynamicFormView : UserControl
         ["NowhereTransport"] = "Nowhere 传输", ["NowhereMorph"] = "Morph 混淆",
         ["NowhereUploadMbps"] = "上传限速（Mbps，0 为不限）", ["NowhereDownloadMbps"] = "下载限速（Mbps，0 为不限）",
         ["Url"] = "地址", ["UserName"] = "用户名", ["User"] = "局域网用户名", ["Pass"] = "局域网密码",
+        ["MoreUrl"] = "备用订阅地址（| 分隔）", ["Filter"] = "节点过滤（正则）", ["ConvertTarget"] = "订阅转换目标", ["Memo"] = "备注说明",
         ["DirName"] = "目录名", ["Enabled"] = "启用", ["AutoUpdateInterval"] = "自动更新间隔（小时）",
         ["UserAgent"] = "User-Agent", ["LocalPort"] = "本地监听端口", ["SecondLocalPortEnabled"] = "启用第二本地端口",
         ["UdpEnabled"] = "启用 UDP", ["SniffingEnabled"] = "启用流量探测", ["DestOverride"] = "流量探测目标",
         ["RouteOnly"] = "仅路由不改写目标", ["AllowLANConn"] = "允许局域网连接", ["NewPort4LAN"] = "为局域网使用独立端口",
-        ["LogEnabled"] = "启用日志", ["Loglevel"] = "日志等级", ["DisplayLog"] = "显示日志",
+        ["LogEnabled"] = "同时保存日志到文件", ["Loglevel"] = "日志等级", ["DisplayLog"] = "显示日志",
         ["DefFingerprint"] = "默认 TLS 指纹", ["DefUserAgent"] = "默认 User-Agent", ["SendThrough"] = "发送源地址",
         ["BindInterface"] = "绑定网络接口", ["Mux4SboxProtocol"] = "sing-box Mux 协议", ["EnableCacheFile4Sbox"] = "启用 sing-box 缓存文件",
         ["HyUpMbps"] = "Hysteria 上传带宽（Mbps）", ["HyDownMbps"] = "Hysteria 下载带宽（Mbps）",
@@ -1060,8 +1014,8 @@ public sealed class DynamicFormView : UserControl
         ["SpeedPingTestUrl"] = "延迟测试地址", ["UdpTestTarget"] = "UDP 测试目标", ["MixedConcurrencyCount"] = "混合测试并发数",
         ["EnableHWA"] = "页面渲染", ["SubConvertUrl"] = "订阅转换地址", ["MainGirdOrientation"] = "主界面布局方向",
         ["GeoFileSourceUrl"] = "Geo 数据源", ["SrsFileSourceUrl"] = "SRS 数据源", ["RoutingRulesSourceUrl"] = "路由规则数据源",
-        ["IPAPIUrl"] = "出口 IP 检测 API", ["RootCertProvider"] = "根证书提供程序",
-        ["NotProxyLocalAddress"] = "本地地址不使用代理", ["SystemProxyAdvancedProtocol"] = "系统代理协议",
+        ["IPAPIUrl"] = "出口 IP 检测 API", ["RootCertProvider"] = "根证书提供程序", ["GithubMirror"] = "GitHub 加速镜像",
+        ["NotProxyLocalAddress"] = "本地地址不使用代理",
         ["SystemProxyExceptions"] = "系统代理例外", ["CustomSystemProxyPacPath"] = "自定义 PAC 文件",
         ["CustomSystemProxyScriptPath"] = "自定义系统代理脚本", ["TunAutoRoute"] = "自动配置路由", ["TunStrictRoute"] = "严格路由",
         ["TunStack"] = "网络栈", ["TunMtu"] = "MTU", ["TunEnableIPv6Address"] = "启用 IPv6 地址",
